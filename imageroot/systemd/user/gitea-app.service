@@ -6,7 +6,8 @@
 [Unit]
 Description=Gitea application container
 BindsTo=gitea.service
-After=gitea.service postgresql-app.service
+After=gitea.service postgresql-app.service gitea-ssh-audit.service
+Wants=gitea-ssh-audit.service
 
 [Service]
 Environment=PODMAN_SYSTEMD_UNIT=%n
@@ -17,11 +18,14 @@ TimeoutStartSec=180
 TimeoutStopSec=70
 ExecStartPre=/bin/rm -f %t/gitea-app.pid %t/gitea-app.ctr-id
 ExecStartPre=/usr/bin/touch smarthost.env
+ExecStartPre=runagent gitea_ssh_audit.py --prepare
 ExecStartPre=-runagent discover-smarthost
 ExecStart=/usr/bin/podman run --conmon-pidfile %t/gitea-app.pid \
     --cidfile %t/gitea-app.ctr-id --cgroups=no-conmon \
     --pod-id-file %t/gitea.pod-id --replace -d --name gitea-app \
     --volume gitea-app:/data/:Z \
+    --volume=%E/state/ssh-audit:/var/log/gitea-ssh:Z \
+    --volume=%E/state/ssh-audit/sshd-run:/etc/s6/openssh/run:ro,Z \
     --env-file=%E/state/gitea-db.env \
     --env-file=%E/state/gitea.env \
     --env-file=%E/state/smarthost.env \
