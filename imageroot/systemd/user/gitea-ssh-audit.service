@@ -1,0 +1,19 @@
+[Unit]
+Description=Private Gitea SSH authentication audit
+PartOf=gitea.service
+Before=gitea-app.service
+
+[Service]
+ExecStart=runagent gitea_ssh_audit.py
+ExecStartPost=runagent gitea_ssh_audit.py --wait
+Environment=SSH_AUDIT_DIR=%E/state/ssh-audit
+Restart=always
+RestartSec=2
+UMask=0077
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=gitea-ssh-audit
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

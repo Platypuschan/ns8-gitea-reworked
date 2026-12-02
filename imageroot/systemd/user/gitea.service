@@ -7,6 +7,7 @@
 Description=Gitea Pod
 Requires=postgresql-app.service gitea-app.service
 Before=postgresql-app.service gitea-app.service
+Wants=gitea-ssh-audit.service
 
 [Service]
 Environment=PODMAN_SYSTEMD_UNIT=%n
@@ -17,7 +18,7 @@ ExecStartPre=/bin/rm -f %t/gitea.pid %t/gitea.pod-id
 ExecStartPre=/usr/bin/podman pod create --infra-conmon-pidfile %t/gitea.pid \
     --pod-id-file %t/gitea.pod-id \
     --name gitea \
-    --network=slirp4netns:allow_host_loopback=true \
+    --network=slirp4netns:allow_host_loopback=true,port_handler=slirp4netns \
     --publish 127.0.0.1:${TCP_PORT}:3000 \
     --publish ${SSH_TCP_PORT}:22 \
     --replace

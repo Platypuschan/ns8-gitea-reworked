@@ -1,0 +1,12 @@
+#!/bin/bash
+# Retain the exact image's host-key generation and sshd template setup.
+[[ -f ./setup ]] && source ./setup
+set -e
+umask 077
+cd /root
+# -E emits literal username newlines: retain syslog's datagram boundaries.
+# The host receiver validates SO_PASSCRED; git cannot traverse this 0700 dir
+# or write the 0600 socket. A symlink (not a bind of the socket inode) lets
+# libc syslog reconnect to a replacement receiver after a host-service restart.
+ln -sf /var/log/gitea-ssh/dev-log /dev/log
+exec su-exec root /usr/sbin/sshd -D -o LogLevel=VERBOSE
