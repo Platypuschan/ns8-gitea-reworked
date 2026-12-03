@@ -82,6 +82,20 @@ def open_private(directory, name, flags):
         raise
 
 
+def mcs_level(uid):
+    """Stable per-module SELinux level (two distinct categories, s0:cA,cB)."""
+    first = uid % 1000
+    second = (uid * 7919 + 17) % 1000
+    if second == first:
+        second = (second + 1) % 1000
+    low, high = sorted((first, second))
+    return 's0:c%d,c%d' % (low, high)
+
+
+def selinux_enabled():
+    return os.path.exists('/sys/fs/selinux/enforce') and os.path.exists('/proc/self/attr/sockcreate')
+
+
 def prepare(folder):
     folder = Path(folder)
     folder.mkdir(mode=0o700, exist_ok=True)
@@ -107,6 +121,16 @@ def prepare(folder):
         finally:
             os.close(wrapper)
         os.rename('sshd-run.tmp', 'sshd-run', src_dir_fd=fd, dst_dir_fd=fd)
+        # The container gets this fixed level (--security-opt label=level:) and the
+        # receiver socket is created with the same one, so SELinux lets the
+        # container's sshd send to it across container restarts. Harmless without SELinux.
+        env = os.open('selinux.env.tmp', os.O_CREAT | os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+        try:
+            os.write(env, ('SSH_AUDIT_MCS=%s\n' % mcs_level(os.getuid())).encode())
+            os.fsync(env)
+        finally:
+            os.close(env)
+        os.rename('selinux.env.tmp', 'selinux.env', src_dir_fd=fd, dst_dir_fd=fd)
         os.fsync(fd)
     finally:
         if lock is not None:
@@ -219,7 +243,18 @@ class Receiver:
     def __init__(self, folder):
         self.folder = Path(folder)
         prepare(self.folder)
-        self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        label = selinux_enabled()
+        if label:
+            # sid of the socket = container's fixed domain/level, set BEFORE socket();
+            # otherwise SELinux denies container_t sendto an unconfined_t socket (Rocky 9).
+            with open('/proc/self/attr/sockcreate', 'w') as attr:
+                attr.write('system_u:system_r:container_t:' + mcs_level(os.getuid()))
+        try:
+            self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        finally:
+            if label:
+                with open('/proc/self/attr/sockcreate', 'w') as attr:
+                    attr.write('')
         self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
         self.socket.setblocking(False)
         address = self.folder/'dev-log'

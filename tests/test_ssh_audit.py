@@ -1,4 +1,5 @@
 import importlib.util
+import re
 from pathlib import Path
 import unittest
 
@@ -138,6 +139,35 @@ class ReceiverTests(unittest.TestCase):
             finally:
                 client.close()
                 receiver.close()
+
+class SELinuxTests(unittest.TestCase):
+    def test_level_is_stable_distinct_and_valid(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('ssh_audit_mod', ROOT / 'imageroot/bin/gitea_ssh_audit.py')
+        mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+        seen = set()
+        for uid in range(1000, 1300):
+            level = mod.mcs_level(uid)
+            self.assertEqual(level, mod.mcs_level(uid))
+            m = re.fullmatch(r's0:c([0-9]+),c([0-9]+)', level)
+            self.assertTrue(m and int(m[1]) < int(m[2]) < 1024, level)
+            seen.add(level)
+        self.assertGreater(len(seen), 250, 'levels must separate modules')
+
+    def test_prepare_writes_level_and_pod_uses_it(self):
+        import importlib.util, os, tempfile
+        spec = importlib.util.spec_from_file_location('ssh_audit_mod2', ROOT / 'imageroot/bin/gitea_ssh_audit.py')
+        mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / 'ssh-audit'
+            mod.prepare(folder)
+            env = (folder / 'selinux.env').read_text()
+            self.assertEqual(env, 'SSH_AUDIT_MCS=%s\n' % mod.mcs_level(os.getuid()))
+            self.assertEqual((folder / 'selinux.env').stat().st_mode & 0o777, 0o600)
+        pod = (ROOT / 'imageroot/systemd/user/gitea.service').read_text()
+        self.assertIn('--security-opt=label=level:${SSH_AUDIT_MCS}', pod)
+        self.assertIn('EnvironmentFile=-%E/state/ssh-audit/selinux.env', pod)
+        self.assertLess(pod.index('gitea_ssh_audit.py --prepare'), pod.index('pod create'))
 
 class PackagingTests(unittest.TestCase):
     def test_existing_pod_ports_and_service_use_private_audit(self):
