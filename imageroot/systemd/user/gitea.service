@@ -12,12 +12,16 @@ Wants=gitea-ssh-audit.service
 [Service]
 Environment=PODMAN_SYSTEMD_UNIT=%n
 EnvironmentFile=-%E/state/environment
+EnvironmentFile=-%E/state/ssh-audit/selinux.env
 Restart=always
 TimeoutStopSec=70
 ExecStartPre=/bin/rm -f %t/gitea.pid %t/gitea.pod-id
+# Writes state/ssh-audit/selinux.env: the pod's fixed SELinux level shared with the audit socket.
+ExecStartPre=runagent gitea_ssh_audit.py --prepare
 ExecStartPre=/usr/bin/podman pod create --infra-conmon-pidfile %t/gitea.pid \
     --pod-id-file %t/gitea.pod-id \
     --name gitea \
+    --security-opt=label=level:${SSH_AUDIT_MCS} \
     --network=slirp4netns:allow_host_loopback=true,port_handler=slirp4netns \
     --publish 127.0.0.1:${TCP_PORT}:3000 \
     --publish ${SSH_TCP_PORT}:22 \
