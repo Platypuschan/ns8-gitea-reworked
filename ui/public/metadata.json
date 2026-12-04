@@ -1,10 +1,12 @@
 {
   "name": "gitea",
   "description": {
-    "en": "Private, self-hosted Git service for NethServer 8.",
-    "de": "Privater, selbst gehosteter Git-Dienst für NethServer 8."
+    "en": "Gitea for private use on your own network. Set up by NS8 without the installer, private by default, with Active Directory or single sign-on (idp-reworked) login, automatic lockout of removed users, a break-glass admin, SSH port, smarthost mail and NS8 backup.",
+    "de": "Gitea für den privaten Einsatz im eigenen Netz. Fertig eingerichtet ohne Installer, mit privaten Standardeinstellungen, Anmeldung über Active Directory oder Single Sign-on (idp-reworked), automatischer Sperre entfernter Nutzer, Notfall-Admin, SSH-Port, Smarthost-Mail und NS8-Backup."
   },
-  "categories": ["development"],
+  "categories": [
+    "development"
+  ],
   "authors": [
     {
       "name": "Platypuschan"
