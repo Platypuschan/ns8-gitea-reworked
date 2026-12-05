@@ -145,6 +145,7 @@ def run_gitea(
     *,
     secrets: tuple[str, ...] = (),
     redact_stdout: bool = False,
+    sensitive_stdout: bool = False,
 ) -> str:
     command = [
         "podman",
@@ -173,7 +174,7 @@ def run_gitea(
 
     if result.returncode != 0:
         detail = result.stderr.strip()
-        if not redact_stdout and result.stdout.strip():
+        if not redact_stdout and not sensitive_stdout and result.stdout.strip():
             detail = f"{detail}\n{result.stdout.strip()}".strip()
         detail = sanitize(detail, secrets) or f"exit status {result.returncode}"
         raise ReconcileError(f"Gitea administration command failed: {detail}")
@@ -379,6 +380,10 @@ def recovery_admin_user() -> dict[str, str] | None:
 
 
 def ensure_recovery_admin() -> None:
+    from gitea_central import desired, recovery_uid
+    if desired():
+        recovery_uid()  # Never recreate/adopt a reserved name after cutover.
+        return
     if recovery_admin_user() is not None:
         return
 
@@ -418,6 +423,11 @@ def ensure_recovery_admin() -> None:
 def recovery_password_is_active(password: str) -> bool:
     """Resolve an ambiguous CLI failure without exposing the password in logs."""
 
+    from gitea_central import desired
+    if desired():
+        # An ambiguous CLI reset is reported for out-of-band retry. Never
+        # reopen or probe password Basic under central policy.
+        return False
     port = os.environ.get("TCP_PORT", "").strip()
     if not port.isdigit():
         return False
@@ -885,6 +895,11 @@ def restart_gitea() -> None:
 def reconcile_sso() -> None:
     """Keep the OIDC source of the IdP in sync with the module settings."""
 
+    from gitea_central import desired, preflight, reconcile_source
+    if desired():
+        preflight()
+        reconcile_source()
+        return
     config = read_sso_config()
     sources = list_auth_sources()
     matches = [s for s in sources if s["name"] == SSO_SOURCE_NAME]
@@ -1113,7 +1128,12 @@ def linked_sso_users() -> list[str]:
     query = (
         'select u.name from external_login_user e join "user" u on u.id = e.user_id '
         "join login_source s on s.id = e.login_source_id "
-        f"where s.name = '{SSO_SOURCE_NAME}' order by u.name;"
+        f"where s.name = '{SSO_SOURCE_NAME}' "
+        # Native OAuth-primary accounts store their subject on user, without
+        # necessarily having an external_login_user row. Never match by name/email.
+        'union select u.name from "user" u join login_source s on s.id = u.login_source '
+        f"where s.name = '{SSO_SOURCE_NAME}' and u.login_type = 6 "
+        "and u.login_name <> '' order by 1;"
     )
     try:
         result = subprocess.run(
@@ -1138,10 +1158,14 @@ class GiteaApi:
         if not port.isdigit():
             raise ReconcileError("TCP_PORT is missing or invalid.")
         self.base = f"http://127.0.0.1:{port}/api/v1"
-        token = base64.b64encode(
-            f"{credentials['username']}:{credentials['password']}".encode()
-        ).decode()
-        self.headers = {"Authorization": f"Basic {token}", "Content-Type": "application/json"}
+        from gitea_central import desired, automation_credentials, recovery_uid
+        if desired():
+            credentials = automation_credentials(recovery_uid())
+            authorization = f"token {credentials['token']}"
+        else:
+            token = base64.b64encode(f"{credentials['username']}:{credentials['password']}".encode()).decode()
+            authorization = f"Basic {token}"
+        self.headers = {"Authorization": authorization, "Content-Type": "application/json"}
 
     def request(self, method: str, path: str, body: object = None) -> object:
         data = None if body is None else json.dumps(body).encode()

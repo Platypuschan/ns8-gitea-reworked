@@ -21,9 +21,9 @@ The module provides:
 Runtime images are deliberately pinned in `build-images.sh` and updated only
 through reviewed changes:
 
-- Gitea 28.2.0
-- PostgreSQL 15.19 (Alpine 3.23)
-- Node.js 24.20.0 for the reproducible UI build
+- Gitea 28.3.0
+- PostgreSQL 15.20 (Alpine 3.23)
+- Node.js 26.13.1-slim for the reproducible UI build
 
 The module requires NS8 core 3.2.2 or newer. PostgreSQL stays on major version
 15 so an ordinary module update does not silently introduce a database
@@ -191,6 +191,30 @@ Limits:
 - Only one IdP instance is supported. Switching to another IdP instance with
   the same user domain leaves the client in the old IdP; remove it there.
 - The IdP instance and domain are chosen from lists in the Settings page.
+
+## Central IdP MFA (explicit opt-in)
+
+Managed instances may opt into `central_auth: "idp_mfa"` after SSO is configured,
+AD password login is disabled, existing accounts are explicitly linked, and the
+IdP reports an operational central password+TOTP policy. The default remains
+`legacy`; installation/update alone never performs this migration.
+
+Read [the central authentication contract and recovery procedure](docs/CENTRAL-MFA.md)
+**before** enabling it. This mode denies password form and password-Basic access
+in Gitea's backend, including the recovery administrator. Recovery and module
+automation use the documented privileged NS8/CLI path, not a hidden public login
+exception. The callback requires the current achieved MFA claim from the trusted
+IdP, not merely an enrolled factor or a static claim. Existing browser/remember-me
+sessions are invalidated at cutover; PATs, SSH keys and deploy keys retain their
+separate documented machine-access policy. Existing local MFA factors are not
+deleted. No live cutover or release is implied by this development candidate.
+
+**Accepted private-server limitation:** native manual account linking remains
+available after successful IdP MFA. Someone who also knows another Gitea
+account's password can link and access that account, including recovery admin.
+The owner accepts this residual risk for known family/friends; it is **not**
+fixed and this mode does not guarantee MFA for that target identity. See the
+[documented manual-link boundary and strict test results](docs/CENTRAL-MFA.md).
 
 ## Active Directory login
 

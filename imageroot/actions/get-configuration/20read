@@ -82,4 +82,7 @@ configuration["sso_auto_registration"] = setup_mode == "managed" and parse_bool(
 )
 configuration["smarthost_available"] = smarthost_available()
 
+from gitea_central import CENTRAL_KEY, status as central_status
+configuration['central_auth'] = setup_environment.get(CENTRAL_KEY, 'legacy')
+configuration['central_auth_status'] = central_status(configuration['central_auth'])
 json.dump(configuration, fp=sys.stdout)

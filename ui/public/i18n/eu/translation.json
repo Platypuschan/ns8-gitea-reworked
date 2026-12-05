@@ -117,5 +117,34 @@
     },
     "task": {
         "cannot_create_task": "Ezin da zeregina {action} sortu"
+    },
+    "central_mfa": {
+        "confirm_title": "Berretsi autentifikazio zentralerako migrazioa",
+        "confirm_password": "Pasahitz bidezko web-saioa eta pasahitz bidezko Basic autentifikazioa ukatuko dira guztientzat, berreskuratze-administratzailea barne.",
+        "confirm_sessions": "Dauden arakatzaile-saioak eta gogoratutako saio-hasierak baliogabetuko dira.",
+        "confirm_recovery": "Berreskuratzea Giteatik kanpo NS8 / CLI bidez soilik egongo da erabilgarri, ez Giteako pasahitzarekin. Egiaztatu sarbide hori jarraitu aurretik.",
+        "confirm_type": "Idatzi zehazki: idp_mfa",
+        "confirm_button": "Ulertzen dut, migratu",
+        "title": "Autentifikazio zentrala",
+        "policy": "Webeko saio-hasieraren politika",
+        "legacy": "Aurrekoa (autentifikazioa aldatu gabe)",
+        "idp_mfa": "Eskatu IdP zentraleko pasahitza + TOTP",
+        "state": "Backend-aren prestasuna",
+        "unknown": "Ezezaguna — egiaztatu gabe; freskatu konfigurazioa",
+        "blocked": "Blokeatuta — autentifikazio zentrala ez dago prest",
+        "ready": "Prest — backend-ak politika instalatuta dagoela dio",
+        "conflict": "MFA zentralak kudeatutako konfigurazioa, SSO gaituta eta AD zuzeneko saio-hasiera desgaituta behar ditu. Konpondu gatazka gorde aurretik.",
+        "scope": "MFA zentrala webeko saio-hasiera interaktiborako da, ez push bakoitzerako. PAT eta SSH/hedapen-gakoak makinako kredentzial bereiziak dira, lehengo iraunaldiarekin. IdP etenaldiak ez ditu Gitea saio guztiak berehala baliogabetzen.",
+        "recovery": "Berreskuratzea baimendutako NS8/CLI bidezko beste kanal batetik soilik; berreskuratze-pasahitzak ez du webeko salbuespenik. Jabeak lehengo kontuak konfiantzazko SSO iturriarekin berariaz lotu behar ditu aldaketa egin aurretik.",
+        "password_disabled": "Politika zentrala behartzean, pasahitz bidezko webeko saio-hasiera desgaituta dago, erakutsitako berreskuratze-kredentzialak barne. Ez erabili pasahitz hori politika saihesteko.",
+        "factors": "Lehengo Gitea faktoreak gordetzen dira. Erregistratzeak bakarrik ez du burututako MFA frogatzen. Gordetzea berariazko aktibazioa da; instalazioak eta eguneraketek ez dute politika aktibatzen.",
+        "issue_unknown": "Backend-ak oztopo bat jakinarazi du. Jabeak eragiketa-egunkariak aztertu behar ditu.",
+        "issue_idp_mfa_not_ready": "IdP-ko pasahitz + TOTP politika ez dago erabilgarri.",
+        "issue_idp_unavailable": "IdP ez dago erabilgarri.",
+        "issue_sso_disabled": "SSO desgaituta dago.",
+        "issue_ad_enabled": "AD zuzeneko saio-hasiera MFA zentralarekin bateraezina da.",
+        "issue_unlinked_accounts": "Lehengo kontuak konfiantzazko iturriarekin berariaz lotu behar dira.",
+        "issue_unsupported_session_provider": "Saio-hornitzaileak ez du aldaketa segururik onartzen.",
+        "issue_local_2fa_required": "Lehengo bi faktoreko politika lokala autentifikazio zentralarekin bateraezina da."
     }
 }
