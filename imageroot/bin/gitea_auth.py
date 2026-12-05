@@ -1317,19 +1317,25 @@ def revoke_main() -> int:
 
 def main(argv: list[str] | None = None) -> int:
     strict_sso = "--strict-sso" in (sys.argv[1:] if argv is None else argv)
-    with authentication_lock():
-        try:
+    try:
+        # ExecStartPre needs this same lock before the listener can start.
+        # Waiting for health while holding it deadlocks a fresh configure:
+        # configure -> health -> prestart -> authentication_lock.
+        # Keep reconcile's readiness recheck and every mutation under the lock.
+        if read_setup_mode() == "managed":
+            wait_for_gitea()
+        with authentication_lock():
             reconcile(strict_sso)
-        except ReconcileError as exc:
-            print(f"Gitea authentication reconciliation failed: {exc}", file=sys.stderr)
-            return 1
-        except Exception as exc:  # Do not risk logging secrets from object reprs.
-            print(
-                "Gitea authentication reconciliation failed with an unexpected "
-                f"{type(exc).__name__}.",
-                file=sys.stderr,
-            )
-            return 1
+    except ReconcileError as exc:
+        print(f"Gitea authentication reconciliation failed: {exc}", file=sys.stderr)
+        return 1
+    except Exception as exc:  # Do not risk logging secrets from object reprs.
+        print(
+            "Gitea authentication reconciliation failed with an unexpected "
+            f"{type(exc).__name__}.",
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 
