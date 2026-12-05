@@ -2,7 +2,8 @@
 
 Execute unchanged production scripts with their action directory as sys.path[0].
 Only agent transport/envfile I/O is a local adapter; central/auth modules are real.
-No inherited PYTHONPATH, imported test modules, or repository bin search path.
+No inherited PYTHONPATH or repository bin search path. The explicit pypkg path
+matches node/add-module's agent.env; agent.service sets AGENT_INSTALL_DIR=%E.
 """
 import json
 import os
@@ -57,14 +58,19 @@ class DeployedActionImportTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.home = Path(self.temporary.name) / 'home/gitea1'
-        self.install = self.home / '.local'
-        shutil.copytree(ROOT / 'imageroot/bin', self.install / 'bin')
-        shutil.copytree(ROOT / 'imageroot/actions', self.home / '.config/actions')
-        self.state = self.home / '.config/state'
+        # NS8 rootless agent.service sets AGENT_INSTALL_DIR=%E (~/.config).
+        # node/add-module extracts the entire imageroot there, not ~/.local.
+        self.install = self.home / '.config'
+        shutil.copytree(ROOT / 'imageroot', self.install)
+        self.pypkg = self.install / 'pypkg'
+        self.pypkg.mkdir(exist_ok=True)
+        (self.pypkg / 'agent.py').write_text(AGENT_ADAPTER)
+        self.state = self.install / 'state'
         self.state.mkdir(parents=True)
         self.environment = {key: value for key, value in os.environ.items()
                             if not key.startswith('PYTHON')}
         self.environment.update(HOME=str(self.home), AGENT_INSTALL_DIR=str(self.install),
+                                PYTHONPATH=str(self.pypkg),
                                 SSH_TCP_PORT='2222', TRAEFIK_HOST='gitea.test')
 
     def setup_mode(self, mode, central='legacy'):
@@ -76,14 +82,14 @@ class DeployedActionImportTests(unittest.TestCase):
 
     def execute(self, relative, data=None, arguments=()):
         script = self.home / relative
-        # NS8's agent package is unavailable here; this is explicitly an adapter.
-        (script.parent / 'agent.py').write_text(AGENT_ADAPTER)
+        # NS8's agent package is unavailable here; pypkg contains an adapter.
         result = subprocess.run([sys.executable, '-s', str(script), *arguments], cwd=self.state,
                                 env=self.environment, input=json.dumps(data or {}),
                                 text=True, capture_output=True, timeout=15)
         self.audit = json.loads((self.state / 'imports.json').read_text())
         self.assertEqual(self.audit['initial_path'][0], str(script.parent))
-        if relative.startswith('.config/actions/'):
+        self.assertIn(str(self.pypkg), self.audit['initial_path'])
+        if script.is_relative_to(self.install / 'actions'):
             self.assertNotIn(str(self.install / 'bin'), self.audit['initial_path'])
         self.assertFalse(any(str(ROOT) in path for path in self.audit['initial_path']))
         return result
@@ -107,6 +113,25 @@ class DeployedActionImportTests(unittest.TestCase):
         self.assertTrue(configuration['central_auth_status']['issues'])
         self.assert_auth_imported()
 
+    def test_actions_follow_agent_install_dir_outside_home(self):
+        # A non-default installation must follow the agent contract, not HOME.
+        relocated = Path(self.temporary.name) / 'custom-agent-root'
+        self.install.rename(relocated)
+        self.install = relocated
+        self.state = self.install / 'state'
+        self.pypkg = self.install / 'pypkg'
+        self.environment.update(AGENT_INSTALL_DIR=str(self.install),
+                                PYTHONPATH=str(self.pypkg))
+        self.setup_mode('pending')
+        result = self.execute(str(self.install / 'actions/configure-module/10configure_environment_vars'),
+                              {'host': 'gitea.test', 'setup_mode': 'managed'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_central_imported()
+        result = self.execute(str(self.install / 'actions/get-configuration/20read'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['central_auth'], 'legacy')
+        self.assert_central_imported()
+
     def test_central_removal_imports_auth_and_rejects_before_persistence(self):
         self.setup_mode('managed', 'idp_mfa')
         before = (self.state / 'gitea-setup.env').read_bytes()
@@ -122,11 +147,11 @@ class DeployedActionImportTests(unittest.TestCase):
         for argument in ('--prestart', '--restored'):
             with self.subTest(argument=argument):
                 self.setup_mode('managed')
-                result = self.execute('.local/bin/gitea-central-auth', arguments=(argument,))
+                result = self.execute('.config/bin/gitea-central-auth', arguments=(argument,))
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assert_auth_imported()
         self.setup_mode('managed', 'idp_mfa')
-        result = self.execute('.local/bin/gitea-central-auth', arguments=('--restored',))
+        result = self.execute('.config/bin/gitea-central-auth', arguments=('--restored',))
         self.assertEqual(result.returncode, 0, result.stderr)
         restored = json.loads((self.state / 'gitea-central-state.json').read_text())
         self.assertFalse(restored['cutover_done'])
@@ -135,7 +160,7 @@ class DeployedActionImportTests(unittest.TestCase):
 
     def test_restore_hook_runs_real_bin_entrypoint_before_mocked_services(self):
         self.setup_mode('managed', 'idp_mfa')
-        (self.install / 'bin/agent.py').write_text(AGENT_ADAPTER)
+
         # Service management is deliberately mocked: no host/NS8 services touched.
         service = self.install / 'bin/systemctl'
         service.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> service-calls.log\n')
@@ -156,7 +181,7 @@ class DeployedActionImportTests(unittest.TestCase):
 
     def test_prestart_preserves_fail_closed_for_invalid_persisted_policy(self):
         self.setup_mode('managed', 'invalid')
-        result = self.execute('.local/bin/gitea-central-auth', arguments=('--prestart',))
+        result = self.execute('.config/bin/gitea-central-auth', arguments=('--prestart',))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Central authentication blocked startup: RuntimeError', result.stderr)
         self.assert_auth_imported()

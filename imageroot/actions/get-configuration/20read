@@ -83,7 +83,7 @@ configuration["sso_auto_registration"] = setup_mode == "managed" and parse_bool(
 configuration["smarthost_available"] = smarthost_available()
 
 # Action scripts do not inherit the module's installed bin import path.
-sys.path.insert(0, os.path.expanduser("~/.local/bin"))
+sys.path.insert(0, os.path.join(os.environ["AGENT_INSTALL_DIR"], "bin"))
 from gitea_central import CENTRAL_KEY, status as central_status
 configuration['central_auth'] = setup_environment.get(CENTRAL_KEY, 'legacy')
 configuration['central_auth_status'] = central_status(configuration['central_auth'])
