@@ -18,11 +18,15 @@ node_image="docker.io/library/node:26.13.1-slim"
 
 container="$(buildah from scratch)"
 nodebuilder=""
+source_stage=""
 
 cleanup() {
     buildah rm -f "${container}" >/dev/null 2>&1 || true
     if [[ -n "${nodebuilder}" ]]; then
         buildah rm -f "${nodebuilder}" >/dev/null 2>&1 || true
+    fi
+    if [[ -n "${source_stage}" ]]; then
+        rm -rf "${source_stage}"
     fi
 }
 trap cleanup EXIT
@@ -36,7 +40,9 @@ buildah run \
     "${nodebuilder}" \
     sh -c "npm install --global corepack && corepack enable && yarn install --immutable && yarn build"
 
-buildah add "${container}" imageroot /imageroot
+source_stage="$(mktemp -d)"
+tar --exclude='__pycache__' --exclude='*.pyc' --exclude='*.pyo' -C imageroot -cf "$source_stage/imageroot.tar" .
+buildah add "${container}" "$source_stage/imageroot.tar" /imageroot
 buildah add "${container}" ui/dist /ui
 
 buildah config --entrypoint=/ \

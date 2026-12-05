@@ -136,5 +136,34 @@
   },
   "task": {
     "cannot_create_task": "{task} kann nicht erstellt werden"
+  },
+  "central_mfa": {
+    "confirm_title": "Zentrale Anmeldung bestätigen",
+    "confirm_password": "Web-Anmeldung mit Passwort und Passwort-Basic-Authentifizierung werden für alle gesperrt, auch für den Wiederherstellungsadministrator.",
+    "confirm_sessions": "Bestehende Browser-Sitzungen und Angemeldet-bleiben-Anmeldungen werden ungültig.",
+    "confirm_recovery": "Wiederherstellung ist nur außerhalb von Gitea über NS8 / CLI möglich, nicht per Gitea-Passwortanmeldung. Prüfen Sie diesen Zugang vor dem Fortfahren.",
+    "confirm_type": "Genau eingeben: idp_mfa",
+    "confirm_button": "Verstanden, umstellen",
+    "title": "Zentrale Authentifizierung",
+    "policy": "Richtlinie für Webanmeldung",
+    "legacy": "Legacy (unveränderte Authentifizierung)",
+    "idp_mfa": "Zentrales IdP-Passwort + TOTP verlangen",
+    "state": "Backend-Bereitschaft",
+    "unknown": "Unbekannt — nicht verifiziert; Konfiguration aktualisieren",
+    "blocked": "Gesperrt — zentrale Authentifizierung nicht bereit",
+    "ready": "Bereit — laut Backend ist die zentrale Richtlinie installiert",
+    "conflict": "Zentrale MFA erfordert verwaltete Einrichtung, aktiviertes SSO und deaktivierte direkte AD-Anmeldung. Konflikt vor dem Speichern beheben.",
+    "scope": "Zentrale MFA gilt für interaktive Webanmeldungen, nicht für jeden Push. PAT und SSH-/Deploy-Schlüssel bleiben getrennte Maschinenzugänge mit bestehender Laufzeit. Ein IdP-Ausfall widerruft nicht sofort alle Gitea-Sitzungen.",
+    "recovery": "Wiederherstellung nur separat über autorisiertes NS8/CLI; keine Webausnahme für Wiederherstellungspasswörter. Eigentümer müssen vorhandene Konten vor der Umstellung ausdrücklich mit der vertrauenswürdigen SSO-Quelle verknüpfen.",
+    "password_disabled": "Bei erzwungener zentraler Richtlinie ist die Passwort-Webanmeldung deaktiviert, auch für die angezeigten Wiederherstellungsdaten. Dieses Passwort ist keine Webumgehung.",
+    "factors": "Bestehende Gitea-Faktoren bleiben erhalten. Registrierung allein beweist keine erreichte MFA. Speichern ist eine ausdrückliche Aktivierung; Installation und Updates aktivieren diese Richtlinie nicht.",
+    "issue_unknown": "Backend meldet ein Hindernis. Eigentümer muss Betriebsprotokolle prüfen.",
+    "issue_idp_mfa_not_ready": "IdP-Passwort- und TOTP-Richtlinie ist nicht betriebsbereit.",
+    "issue_idp_unavailable": "IdP nicht verfügbar.",
+    "issue_sso_disabled": "SSO ist deaktiviert.",
+    "issue_ad_enabled": "Direkte AD-Anmeldung widerspricht zentraler MFA.",
+    "issue_unlinked_accounts": "Bestehende Konten müssen ausdrücklich mit der vertrauenswürdigen Quelle verknüpft werden.",
+    "issue_unsupported_session_provider": "Sitzungsanbieter unterstützt keine sichere Umstellung.",
+    "issue_local_2fa_required": "Bestehende lokale Zwei-Faktor-Richtlinie widerspricht zentraler Authentifizierung."
   }
 }

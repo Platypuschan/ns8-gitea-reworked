@@ -80,7 +80,9 @@ def isolated_state(fake_agent, environment, stdin=""):
     previous_directory = os.getcwd()
     with tempfile.TemporaryDirectory() as directory:
         with (
-            mock.patch.dict(os.environ, environment, clear=True),
+            # In-process fixture executes repository scripts as the installation.
+            # Native agent.service always supplies AGENT_INSTALL_DIR.
+            mock.patch.dict(os.environ, {"AGENT_INSTALL_DIR": str(ROOT / "imageroot")} | environment, clear=True),
             mock.patch.dict(sys.modules, {"agent": fake_agent}),
             mock.patch.object(sys, "stdin", io.StringIO(stdin)),
         ):

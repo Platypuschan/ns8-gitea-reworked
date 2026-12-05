@@ -268,11 +268,24 @@ agent.bind_user_domains(
     check=bool(auth_fields.intersection(data)) or bool(sso_fields.intersection(data)),
 )
 
+# Validate central policy before any configuration persistence. Legacy clients
+# preserve desired enforcement; readiness never chooses a permissive fallback.
+# Action scripts do not inherit the module's installed bin import path.
+sys.path.insert(0, os.path.join(os.environ["AGENT_INSTALL_DIR"], "bin"))
+from gitea_central import CENTRAL_KEY, denial_environment, prepare_configuration, validate_mode
+previous_central = setup.get(CENTRAL_KEY, 'legacy')
+central_mode = validate_mode(setup | {CENTRAL_KEY: data.get('central_auth', previous_central)},
+                             setup_mode, sso_enabled, enabled)
+if central_mode == 'idp_mfa' or previous_central == 'idp_mfa':
+    prepare_configuration(central_mode, previous_central, sso_idp_module, sso_domain)
+    gitea.update(denial_environment())
+
 # Persist the one-time choice only after validation and the strict cluster
 # domain binding have succeeded. A rejected first request must remain retryable.
 agent.write_envfile(
     SETUP_ENV_FILE,
     {
+        **({CENTRAL_KEY: central_mode} if 'central_auth' in data or CENTRAL_KEY in setup else {}),
         "GITEA_SETUP_MODE": setup_mode,
         "GITEA_MAILER_FROM": mailer_from,
         "GITEA_MAIL_SMARTHOST": str(mail_smarthost).lower(),

@@ -1,0 +1,172 @@
+name: Test central MFA
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      native_gitea:
+        description: Also run the standalone native Gitea backend fixture
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: central-mfa-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  combined:
+    name: Real central MFA (accepted native manual-link exception)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      PYTHONPATH: imageroot/bin
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Checkout Gitea
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: ns8-gitea-reworked
+          persist-credentials: false
+
+      - name: Read immutable IdP reference
+        id: idp-ref
+        working-directory: ns8-gitea-reworked
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+          raw = Path('tests/central_mfa_e2e/idp-ref.txt').read_text()
+          if not re.fullmatch(r'[0-9a-f]{40}\n?', raw) or raw.rstrip('\n') == '0' * 40:
+              raise SystemExit('idp-ref.txt must contain an actual immutable 40-lowerhex IdP commit; no branch/default')
+          sha = raw.rstrip('\n')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'sha={sha}\n')
+          PY
+
+      - name: Checkout exact sibling IdP
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Platypuschan/ns8-idp-reworked
+          ref: ${{ steps.idp-ref.outputs.sha }}
+          path: ns8-idp-reworked
+          persist-credentials: false
+
+      - name: Install real fixture dependencies
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install -y podman passt python3-requests
+          podman version
+          pasta --version
+          python3 -c 'import requests'
+          podman info
+
+      - name: Select runner runtime image
+        working-directory: ns8-gitea-reworked
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python3 - <<'PY'
+          import ast
+          import os
+          from pathlib import Path
+          tree = ast.parse(Path('tests/central_mfa_e2e.py').read_text())
+          image = next(ast.literal_eval(n.value) for n in tree.body
+                       if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'IMAGE' for t in n.targets))
+          assert image.startswith('localhost/') and '\n' not in image
+          with open(os.environ['GITHUB_ENV'], 'a') as output:
+              output.write(f'IDP_IMAGE={image}\n')
+          PY
+
+      - name: Build optimized IdP runtime from pinned production recipe
+        working-directory: ns8-idp-reworked
+        timeout-minutes: 15
+        shell: bash
+        env:
+          EXPECTED_IDP_SHA: ${{ steps.idp-ref.outputs.sha }}
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_IDP_SHA"
+          podman build --file keycloak-providers/Containerfile --tag "$IDP_IMAGE" keycloak-providers
+
+      - name: Run combined real central MFA
+        working-directory: ns8-gitea-reworked
+        timeout-minutes: 20
+        run: python3 tests/central_mfa_e2e.py --evidence "$RUNNER_TEMP/central-mfa/combined" --accept-native-manual-link-risk
+
+      - name: Optional native Gitea backend fixture
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.native_gitea }}
+        working-directory: ns8-gitea-reworked
+        timeout-minutes: 10
+        run: python3 tests/native_gitea_central.py --evidence "$RUNNER_TEMP/central-mfa/native"
+
+      - name: Sanitize evidence and write job summary
+        if: always()
+        working-directory: ns8-gitea-reworked
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, 'tests')
+          from central_mfa_e2e_policy import summarize
+
+          base = Path(os.environ['RUNNER_TEMP'])
+          raw = base / 'central-mfa/combined'
+          public = base / 'central-mfa-public'
+          public.mkdir(exist_ok=True)
+          notice = ('## Central MFA: explicitly accepted exception\n\n'
+                    'Owner accepts the native Gitea manual-link limitation for private known users. '
+                    'This is NOT proof that manual linking is blocked; failed assertions remain failed. '
+                    'Only policy-confirmed native manual-link cases are accepted; all other failures fail CI.\n\n')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as report:
+              report.write(notice)
+              if not all((raw / name).is_file() for name in ('summary.json', 'results.json', 'cleanup.json')):
+                  report.write('**INCOMPLETE: runner summary/results/cleanup unavailable. No success claimed.**\n')
+                  raise SystemExit('required combined runner evidence unavailable')
+              rows = json.loads((raw / 'results.json').read_text())
+              recorded = json.loads((raw / 'summary.json').read_text())
+              cleanup = json.loads((raw / 'cleanup.json').read_text())
+              expected = summarize(rows, accept_native_manual_link=True)
+              counts = {key: recorded[key] for key in expected}
+              valid = (all(type(v) is int and v >= 0 for v in counts.values())
+                       and counts == expected and counts['assertions'] > 0
+                       and recorded.get('accept_native_manual_link_risk') is True
+                       and recorded.get('cleanup_verified') is True
+                       and cleanup.get('verified_absent') is True and cleanup.get('remaining') == [])
+              # Deliberately omit identity, subject, URLs, credentials, diagnostics and resource names.
+              safe_rows = [{'case': row['case'], 'passed': row.get('passed') is True,
+                            'confirmed_native_manual_link': row.get('confirmed_native_manual_link') is True}
+                           for row in rows]
+              safe_cleanup = {'verified_absent': cleanup.get('verified_absent') is True,
+                              'remaining_count': len(cleanup.get('remaining', []))}
+              for name, value in (('summary', counts), ('results', safe_rows), ('cleanup', safe_cleanup)):
+                  (public / f'{name}.json').write_text(json.dumps(value, indent=2) + '\n')
+              report.write('| Metric | Count |\n| --- | ---: |\n')
+              for key, value in counts.items():
+                  report.write(f'| {key} | {value} |\n')
+              report.write(f'\nEvidence consistent and owned cleanup verified: **{valid}**\n')
+              if not valid or counts['unaccepted_failures']:
+                  raise SystemExit('inconsistent evidence, cleanup failure or unaccepted assertions')
+          PY
+
+      - name: Upload sanitized evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: central-mfa-sanitized
+          path: ${{ runner.temp }}/central-mfa-public/*.json
+          if-no-files-found: warn
+          retention-days: 7
+          include-hidden-files: false
