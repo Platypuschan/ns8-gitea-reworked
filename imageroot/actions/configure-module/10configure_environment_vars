@@ -270,6 +270,8 @@ agent.bind_user_domains(
 
 # Validate central policy before any configuration persistence. Legacy clients
 # preserve desired enforcement; readiness never chooses a permissive fallback.
+# Action scripts do not inherit the module's installed bin import path.
+sys.path.insert(0, os.path.expanduser("~/.local/bin"))
 from gitea_central import CENTRAL_KEY, denial_environment, prepare_configuration, validate_mode
 previous_central = setup.get(CENTRAL_KEY, 'legacy')
 central_mode = validate_mode(setup | {CENTRAL_KEY: data.get('central_auth', previous_central)},
