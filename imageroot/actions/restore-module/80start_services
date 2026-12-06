@@ -13,6 +13,7 @@ exec 1>&2
 
 touch smarthost.env
 
+gitea-central-auth --restored
 systemctl --user enable gitea.service
 systemctl --user restart gitea.service
 

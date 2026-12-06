@@ -117,5 +117,34 @@
     },
     "about": {
         "title": "Informazioni"
+    },
+    "central_mfa": {
+        "confirm_title": "Conferma migrazione all’autenticazione centrale",
+        "confirm_password": "L’accesso web con password e l’autenticazione Basic con password saranno negati a tutti, incluso l’amministratore di recupero.",
+        "confirm_sessions": "Le sessioni del browser e gli accessi ricordati esistenti saranno invalidati.",
+        "confirm_recovery": "Il recupero sarà disponibile solo fuori da Gitea tramite NS8 / CLI, non con una password Gitea. Verifica tale accesso prima di continuare.",
+        "confirm_type": "Digita esattamente: idp_mfa",
+        "confirm_button": "Ho capito, migra",
+        "title": "Autenticazione centrale",
+        "policy": "Politica di accesso web",
+        "legacy": "Preesistente (autenticazione invariata)",
+        "idp_mfa": "Richiedi password + TOTP dell'IdP centrale",
+        "state": "Disponibilità backend",
+        "unknown": "Sconosciuta — non verificata; aggiornare la configurazione",
+        "blocked": "Bloccata — autenticazione centrale non pronta",
+        "ready": "Pronta — il backend conferma la politica installata",
+        "conflict": "MFA centrale richiede configurazione gestita, SSO attivo e accesso AD diretto disattivato. Risolvere il conflitto prima di salvare.",
+        "scope": "MFA centrale riguarda l'accesso web interattivo, non ogni push. PAT e chiavi SSH/di distribuzione restano credenziali macchina separate con la durata attuale. Un'interruzione IdP non revoca subito tutte le sessioni Gitea.",
+        "recovery": "Recupero solo fuori banda tramite NS8/CLI autorizzato; nessuna eccezione web per la password di recupero. Il proprietario deve collegare esplicitamente gli account esistenti alla fonte SSO attendibile prima del passaggio.",
+        "password_disabled": "L'accesso web con password è disabilitato quando è imposta la politica centrale, incluse le credenziali di recupero mostrate. Non usare tale password per aggirare la politica.",
+        "factors": "I fattori Gitea esistenti vengono conservati. La registrazione non prova MFA eseguita. Il salvataggio è un'attivazione esplicita; installazione e aggiornamenti non attivano questa politica.",
+        "issue_unknown": "Il backend segnala un blocco. Il proprietario deve controllare i log operativi.",
+        "issue_idp_mfa_not_ready": "La politica password + TOTP dell'IdP non è operativa.",
+        "issue_idp_unavailable": "IdP non disponibile.",
+        "issue_sso_disabled": "SSO disattivato.",
+        "issue_ad_enabled": "L'accesso AD diretto è incompatibile con MFA centrale.",
+        "issue_unlinked_accounts": "Gli account esistenti devono essere collegati esplicitamente alla fonte attendibile.",
+        "issue_unsupported_session_provider": "Il fornitore di sessioni non supporta il passaggio sicuro.",
+        "issue_local_2fa_required": "La politica locale a due fattori è incompatibile con l'autenticazione centrale."
     }
 }

@@ -94,7 +94,16 @@ jobs:
             exit 1
           fi
 
+      - name: Install real backup fixture dependency
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install -y restic
+          restic version
+
       - name: Test port allocation and migration
+        env:
+          RESTIC_BINARY: /usr/bin/restic
         run: python3 -m unittest discover -s tests -p 'test_*.py' -v
 
   ui:
@@ -115,6 +124,10 @@ jobs:
 
       - name: Install dependencies
         run: yarn install --immutable
+        working-directory: ui
+
+      - name: Central authentication UI behavior
+        run: node --test tests/*.test.cjs
         working-directory: ui
 
       - name: Lint

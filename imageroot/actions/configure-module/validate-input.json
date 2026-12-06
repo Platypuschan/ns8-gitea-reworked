@@ -25,6 +25,11 @@
         "lets_encrypt"
     ],
     "properties": {
+        "central_auth": {
+            "type": "string",
+            "enum": ["legacy", "idp_mfa"],
+            "description": "Explicit opt-in to native central MFA. Omission preserves policy. Requires existing managed SSO, AD disabled and audited trusted account links; removal requires out-of-band maintenance."
+        },
         "host": {
             "type": "string",
             "description": "Host name for the application, like 'gitea.domain.org'",

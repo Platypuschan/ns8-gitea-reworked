@@ -49,6 +49,14 @@
     "ad_nested_groups"
   ],
   "properties": {
+    "central_auth": {"type": "string", "enum": ["legacy", "idp_mfa"]},
+    "central_auth_status": {
+      "type": "object", "required": ["state", "issues"], "additionalProperties": false,
+      "properties": {
+        "state": {"type": "string", "enum": ["legacy", "blocked", "ready"]},
+        "issues": {"type": "array", "items": {"type": "string"}}
+      }
+    },
     "host": {
       "type": "string",
       "description": "Host name for the application, like 'gitea.domain.org'",
