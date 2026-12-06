@@ -24,6 +24,8 @@ IMAGE = 'docker.gitea.com/gitea:28.3.0'
 NAME = 'codex-gitea-central-' + secrets.token_hex(6)
 VOL = NAME + '-data'
 LABEL = 'fixture-owner=' + NAME
+POD = NAME + '-pod'
+owned_cli_names = set()
 results = []
 
 
@@ -63,7 +65,7 @@ def start(central_mode):
            'GITEA__service__ENABLE_PASSWORD_SIGNIN_FORM':'true'}
     if central_mode:
         env.update(central.denial_environment())
-    args = ['podman','run','-d','--name',NAME,'--label',LABEL,'--network','none',
+    args = ['podman','run','-d','--name',NAME,'--label',LABEL,'--pod',POD,
             '-v',VOL+':/data']
     for key, value in env.items():
         args += ['-e',key+'='+value]
@@ -91,7 +93,7 @@ def start_discovery(discovery):
               'http.createServer((req,res)=>{if(req.url!=="/.well-known/openid-configuration"){res.writeHead(404);res.end();return;} '
               'res.setHeader("content-type","application/json");res.end(JSON.stringify(metadata));}).listen(39999,"127.0.0.1");')
     run('podman','run','-d','--name',NAME+'-discovery','--label',LABEL,
-        '--network','container:'+NAME,'--entrypoint','node','docker.io/library/node:24.22.3','-e',script)
+        '--pod',POD,'--entrypoint','node','docker.io/library/node:24.22.3','-e',script)
     for _ in range(30):
         p = subprocess.run(['podman','exec',NAME,'curl','-fsS','http://127.0.0.1:39999/.well-known/openid-configuration'], capture_output=True, timeout=5)
         if p.returncode == 0:
@@ -149,16 +151,45 @@ def offline(args, *, executable='gitea', **kwargs):
                '--network','none','--user','git','-v',VOL+':/data','--entrypoint',executable,IMAGE,*args)
 
 
+PRODUCTION_OFFLINE = central.offline_command
+REAL_SUBPROCESS_RUN = subprocess.run
+NATIVE_ENV = {'gitea.env':{}}
+
+
 def native_offline(args, *, executable='gitea', **kwargs):
-    env = NATIVE_ENV.get('gitea.env',{})
-    command=['podman','run','--rm','--name',NAME+'-cli','--label',LABEL,
-             '--network','container:'+NAME+'-discovery','--user','git','-v',VOL+':/data']
-    for key,value in env.items():
-        command += ['-e',key+'='+value]
-    command += ['--entrypoint',executable,IMAGE]
-    if executable == 'gitea':
-        command += ['--config','/data/gitea/conf/app.ini']
-    return run(*command,*args)
+    """Execute production transport; rewrite only fixture-owned namespaces.
+
+    In particular NEVER replace/drop/add --network or --pod: doing so masked
+    Podman's refusal of a non-pod container depending on a pod member.
+    """
+    with tempfile.TemporaryDirectory() as directory:
+        mappings = {'gitea':POD, 'container:postgresql-app':'container:'+NAME,
+                    'gitea-app:/data:Z':VOL+':/data:Z'}
+        for name in ('gitea.env','gitea-db.env'):
+            path = Path(directory)/name
+            path.write_text(''.join(key+'='+value+'\n' for key,value in NATIVE_ENV.get(name,{}).items()))
+            path.chmod(0o600)
+            mappings[name] = str(path)
+
+        def owned_run(command, **options):
+            command = list(command)
+            if command[:2] == ['podman','run']:
+                # Restrict substitutions to known option values, not entrypoint
+                # or binary arguments (the executable is also named gitea).
+                for index in range(2,len(command)-1):
+                    if command[index] in {'--pod','--network','--volume','--env-file'}:
+                        command[index+1] = mappings.get(command[index+1],command[index+1])
+                owned_cli_names.add(command[command.index('--name')+1])
+            result = REAL_SUBPROCESS_RUN(command, **options)
+            if command[:2] == ['podman','run'] and result.returncode:
+                # Preserve native transport diagnostics, never generated secrets.
+                if 'part of a pod, but container is not' in result.stderr:
+                    print('NATIVE POD RED: container dependency is part of a pod, but container is not: invalid argument',flush=True)
+            return result
+
+        with mock.patch.dict(os.environ, {'GITEA_IMAGE':IMAGE}), \
+             mock.patch.object(central.subprocess,'run',side_effect=owned_run):
+            return PRODUCTION_OFFLINE(args,executable=executable,**kwargs)
 
 
 def api(path, token, *args):
@@ -170,9 +201,12 @@ parser.add_argument('--evidence', required=True, type=Path)
 EVIDENCE = parser.parse_args().evidence.resolve()
 EVIDENCE.mkdir(parents=True, exist_ok=True)
 try:
+    run('podman','pod','create','--name',POD,'--label',LABEL,'--network','none')
     run('podman','volume','create','--label',LABEL,VOL)
     MOUNT = Path(json.loads(run('podman','volume','inspect',VOL))[0]['Mountpoint'])
     start(False)
+    check('production offline version in native pod',native_offline(['--version']).lower().startswith('gitea version 28.3.0 '))
+    check('production offline config read in native pod','[server]' in native_offline(['/data/gitea/conf/app.ini'],executable='cat'))
     check('exact Gitea 28.3.0 binary', cli(['--version']).lower().startswith('gitea version 28.3.0 '))
     passwords = {name:secrets.token_urlsafe(36)+'aA1!' for name in ('alice','ns8-recovery-admin')}
     for name, password in passwords.items():
@@ -249,8 +283,8 @@ try:
             'binding':{'idp_module':'fixture','domain':'fixture.invalid'},
             'source':central.trusted_source(registration=registration)})
         original_automation=central.automation_credentials
-        # Stop the real app before any deletion; the discovery-only sidecar
-        # holds the isolated namespace for offline CLI provider registration.
+        # Stop the real app before any deletion; the owned network-none pod
+        # retains loopback discovery for production offline CLI registration.
         run('podman','stop',NAME)
         with mock.patch.dict(sys.modules,{'agent':fake_agent}), \
              mock.patch.object(central,'STATE_FILE',state_path), \
@@ -300,7 +334,7 @@ try:
               'claim_value':'password_totp:fixture-epoch','issues':[]}
         with mock.patch.object(central,'source_registration',return_value=registration), \
              mock.patch.object(central,'mfa_metadata',return_value=meta), \
-             mock.patch.object(central,'offline_command',side_effect=cli), \
+             mock.patch.object(central,'offline_command',side_effect=native_offline), \
              mock.patch.object(central,'save_state'),mock.patch.object(central,'read_state',return_value={}):
             central.reconcile_source(offline=True)
             central.verify_source('ns8_mfa','password_totp:fixture-epoch',True,registration)
@@ -321,12 +355,17 @@ try:
         else:
             check('revoked automation PAT fails verification',False)
 finally:
+    for owned_name in owned_cli_names:
+        run('podman','rm','-f','--ignore',owned_name,check=False)
     run('podman','rm','-f','--ignore',NAME+'-cli',check=False)
     run('podman','rm','-f','--ignore',NAME+'-discovery',check=False)
     run('podman','rm','-f','--ignore',NAME,check=False)
+    run('podman','pod','rm','-f',POD,check=False)
     run('podman','volume','rm',VOL,check=False)
     containers = run('podman','ps','-a','--filter','label='+LABEL,'--format','{{.Names}}')
     volumes = run('podman','volume','ls','--filter','label='+LABEL,'--format','{{.Name}}')
-    (EVIDENCE/'cleanup.json').write_text(json.dumps({'containers':containers,'volumes':volumes},indent=2)+'\n')
-    if containers or volumes:
+    pods = run('podman','pod','ps','--filter','label='+LABEL,'--format','{{.Name}}')
+    remaining_cli = [name for name in owned_cli_names if REAL_SUBPROCESS_RUN(['podman','container','exists',name]).returncode != 1]
+    (EVIDENCE/'cleanup.json').write_text(json.dumps({'containers':containers,'volumes':volumes,'pods':pods,'remaining_cli':remaining_cli},indent=2)+'\n')
+    if containers or volumes or pods or remaining_cli:
         raise RuntimeError('Owned fixture cleanup incomplete')

@@ -202,12 +202,11 @@ def offline_command(arguments, *, executable='gitea', sensitive_stdout=False):
     image = os.environ.get('GITEA_IMAGE', '')
     if not image:
         raise RuntimeError('GITEA_IMAGE is missing.')
+    # PostgreSQL uses the module pod's loopback; the CLI must be a pod member.
     command = ['podman','run','--rm','--name',name,'--label','ns8.gitea.central-cli=true',
-               '--network','none','--user','git','--volume','gitea-app:/data:Z',
+               '--pod','gitea','--user','git','--volume','gitea-app:/data:Z',
                '--env-file','gitea-db.env','--env-file','gitea.env',
                '--entrypoint',executable,image]
-    # PostgreSQL uses the module pod's loopback, not an external network.
-    command[command.index('none')] = 'container:postgresql-app'
     if executable == 'gitea':
         command += ['--config','/data/gitea/conf/app.ini']
     try:

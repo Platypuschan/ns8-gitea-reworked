@@ -10,6 +10,41 @@ sys.path.insert(0, str(ROOT / 'imageroot/bin'))
 import gitea_central as central
 
 
+class OfflinePodTransportTests(unittest.TestCase):
+    def test_one_shot_joins_module_pod_without_network_override(self):
+        import subprocess
+        calls = []
+
+        def run(command, **kwargs):
+            calls.append(command)
+            if command[:2] == ['podman', 'run']:
+                # Native Podman rejects a non-pod container depending on a pod
+                # member; --version fails before the Gitea binary even starts.
+                if '--pod' not in command:
+                    return subprocess.CompletedProcess(command, 125, '',
+                        'container dependency is part of a pod, but container is not: invalid argument')
+                return subprocess.CompletedProcess(command, 0, 'gitea version 28.3.0', '')
+            return subprocess.CompletedProcess(command,
+                1 if command[1:3] == ['container', 'exists'] else 0, '', '')
+
+        with mock.patch.dict(central.os.environ, {'GITEA_IMAGE':'fixture-image'}), \
+             mock.patch.object(central.subprocess, 'run', side_effect=run):
+            self.assertEqual(central.offline_command(['--version']), 'gitea version 28.3.0')
+        command = calls[0]
+        self.assertEqual(command[command.index('--pod')+1], 'gitea')
+        self.assertFalse(any(arg == '--network' or arg.startswith('--network=') for arg in command))
+        self.assertEqual(command[command.index('--user')+1], 'git')
+        self.assertIn('gitea-app:/data:Z', command)
+        self.assertEqual(command.count('--env-file'), 2)
+        self.assertIn('ns8.gitea.central-cli=true', command)
+        name = command[command.index('--name')+1]
+        self.assertRegex(name, r'^gitea-central-cli-[0-9a-f]{16}$')
+        self.assertEqual(calls[1], ['podman','rm','-f','--ignore',name])
+        self.assertEqual(calls[2], ['podman','container','exists',name])
+        self.assertNotIn('-p', command)
+        self.assertNotIn('--publish', command)
+
+
 class PrimaryRevocationTests(unittest.TestCase):
     def test_sqlite_primary_and_linked_users_revoke_and_only_owned_locks_return(self):
         """Real production SQL; LDAP and administration API are fixture seams."""
