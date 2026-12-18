@@ -1299,6 +1299,12 @@ def revoke_sso_access() -> dict[str, object]:
 def revoke_main() -> int:
     with authentication_lock():
         try:
+            from gitea_central import heal_epoch_drift
+            if heal_epoch_drift():
+                print("Gitea SSO source follows the new IdP MFA epoch.", file=sys.stderr)
+        except Exception as exc:  # never block the revocation run
+            print(f"IdP MFA epoch check failed with {type(exc).__name__}.", file=sys.stderr)
+        try:
             report = revoke_sso_access()
         except ReconcileError as exc:
             write_revoke_status(error=str(exc))
