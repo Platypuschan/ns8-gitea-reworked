@@ -6,6 +6,12 @@
   "automerge": false,
   "packageRules": [
     {
+      "description": "The UI is a Vue 2.7 app: vue-i18n 9+ requires Vue 3, so the major bump (and its security PR) cannot be applied here. CVE-2026-144409 needs an attacker-chosen locale passed to merge*/set* methods; this UI only passes the first two characters of navigator.language to setLocaleMessage. Revisit with the Vue 3 migration",
+      "matchPackageNames": ["vue-i18n"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
       "description": "Hosted runners stay on ubuntu-24.04 across the NS8 module repos (shared release contract); move all repos together, then drop this rule",
       "matchManagers": ["github-actions"],
       "matchDepTypes": ["github-runner"],
