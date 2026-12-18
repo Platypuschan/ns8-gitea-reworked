@@ -253,6 +253,45 @@ class SourceGuardTests(unittest.TestCase):
         self.assertIn('ns8-central-blocked',cli.call_args.args[0])
 
 
+class EpochDriftTests(unittest.TestCase):
+    """The IdP rotates its MFA epoch (restore, policy change); Gitea must follow without a manual configure."""
+
+    GOOD = {'mode':'password_totp','operational':True,'epoch':'e2','claim_name':'ns8_mfa','claim_value':'password_totp:e2','issues':[]}
+
+    def run_heal(self, meta, *, verify_error=None, desired=True, installed=True):
+        verify = mock.Mock(side_effect=verify_error)
+        with mock.patch.object(central, 'desired', return_value=desired), mock.patch.object(central, 'preflight'), \
+                mock.patch.object(central, 'mfa_metadata', **({'side_effect':meta} if isinstance(meta, Exception) else {'return_value':meta})), \
+                mock.patch.object(central, 'installed_guard', return_value=installed), \
+                mock.patch.object(central, 'verify_source', verify), \
+                mock.patch.object(central, 'reconcile_source') as reconcile:
+            result = central.heal_epoch_drift()
+        return result, reconcile, verify
+
+    def test_stale_epoch_in_source_is_reconciled(self):
+        result, reconcile, verify = self.run_heal(self.GOOD, verify_error=RuntimeError('SSO required-claim/2FA guard readback failed.'))
+        self.assertTrue(result)
+        reconcile.assert_called_once_with()
+        verify.assert_called_once_with('ns8_mfa', 'password_totp:e2', True)
+
+    def test_matching_source_is_left_alone_so_gitea_is_not_restarted_every_run(self):
+        result, reconcile, _ = self.run_heal(self.GOOD)
+        self.assertFalse(result)
+        reconcile.assert_not_called()
+
+    def test_idp_outage_or_weak_metadata_never_triggers_a_restart_loop(self):
+        for meta in (RuntimeError('outage'), None, self.GOOD | {'operational':False}):
+            result, reconcile, _ = self.run_heal(meta, verify_error=RuntimeError('drift'))
+            self.assertFalse(result)
+            reconcile.assert_not_called()
+
+    def test_legacy_mode_and_missing_native_guard_do_nothing(self):
+        for kw in ({'desired':False}, {'installed':False}):
+            result, reconcile, _ = self.run_heal(self.GOOD, verify_error=RuntimeError('drift'), **kw)
+            self.assertFalse(result)
+            reconcile.assert_not_called()
+
+
 class ConfigurationTests(unittest.TestCase):
     def test_configure_persists_opt_in_denial_and_preserves_omitted_mode(self):
         import runpy

@@ -414,6 +414,30 @@ def prestart():
     install_source(offline=True)
 
 
+def heal_epoch_drift():
+    """Follow an IdP MFA epoch rotation (restore, policy change) that left the source with a stale claim.
+
+    Only acts on a readable, operational IdP policy that differs from the installed source; an IdP
+    outage never reaches reconcile_source, so there is no restart loop and no weakening.
+    """
+    if not desired():
+        return False
+    try:
+        preflight()
+        name, value, skip, issues = callback_guard(mfa_metadata(), installed=installed_guard())
+    except Exception:
+        return False
+    if issues:
+        return False
+    try:
+        verify_source(name, value, skip)
+        return False
+    except RuntimeError:
+        pass
+    reconcile_source()
+    return True
+
+
 def prepare_configuration(mode, previous, idp_module, domain):
     from gitea_auth import read_sso_config
     if previous == 'idp_mfa' and mode != previous:
