@@ -49,7 +49,7 @@ with (mock.patch.object(auth, 'wait_for_gitea', side_effect=wait),
 
 
 class StartupLockTests(unittest.TestCase):
-    def test_configure_wait_does_not_block_prestart_and_mutations_stay_locked(self):
+    def test_mutations_stay_locked_while_waiting_for_health(self):
         self.run_startup(becomes_healthy=True)
 
     def test_unhealthy_listener_still_aborts_without_authentication_mutations(self):
@@ -66,7 +66,7 @@ class StartupLockTests(unittest.TestCase):
                 'def read_envfile(path):\n'
                 '    return json.loads(Path(path).read_text())\n')
             (state / 'gitea-setup.env').write_text(
-                '{"GITEA_SETUP_MODE":"managed","GITEA_CENTRAL_AUTH":"legacy"}')
+                '{"GITEA_SETUP_MODE":"managed"}')
             # These are genuine absent/default-off AD and SSO configurations.
             for filename in ('gitea-auth.env', 'gitea-sso.env'):
                 (state / filename).write_text('{}')
@@ -101,15 +101,6 @@ class StartupLockTests(unittest.TestCase):
                         break
                     time.sleep(.01)
                 self.assertTrue((state / 'waiting').exists(), 'reconciler never reached readiness')
-                prestart = subprocess.Popen([sys.executable, str(BIN / 'gitea-central-auth'), '--prestart'],
-                                            cwd=state, env=environment,
-                                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-                processes.append(prestart)
-                try:
-                    _, error = prestart.communicate(timeout=1)
-                except subprocess.TimeoutExpired:
-                    self.fail('ExecStartPre is blocked by reconciliation holding the auth lock while waiting for health')
-                self.assertEqual(prestart.returncode, 0, error)
                 if becomes_healthy:
                     healthy.set()  # systemd can now start the application listener.
                 _, error = reconcile.communicate(timeout=6)

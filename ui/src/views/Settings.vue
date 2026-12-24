@@ -446,9 +446,7 @@
                   "
                 >
                 </cv-text-input>
-                <p class="field-help">
-                  {{ $t("settings.sso_admin_group_help") }}
-                </p>
+                <p class="field-help">{{ $t("settings.sso_admin_group_help") }}</p>
                 <p class="field-help">{{ $t("settings.sso_group_help") }}</p>
               </template>
               <cv-toggle
@@ -466,49 +464,6 @@
                 }}</template>
               </cv-toggle>
             </div>
-            <section class="central-auth-settings">
-              <h3>{{ $t("central_mfa.title") }}</h3>
-              <cv-select
-                :label="$t('central_mfa.policy')"
-                v-model="centralAuth"
-                :disabled="
-                  loading.getConfiguration ||
-                  loading.configureModule ||
-                  !!error.getConfiguration
-                "
-              >
-                <cv-select-option value="legacy">{{
-                  $t("central_mfa.legacy")
-                }}</cv-select-option>
-                <cv-select-option
-                  value="idp_mfa"
-                  :disabled="centralAuthConflict"
-                  >{{ $t("central_mfa.idp_mfa") }}</cv-select-option
-                >
-              </cv-select>
-              <p>
-                {{ $t("central_mfa.state") }}:
-                {{ $t("central_mfa." + centralAuthReadiness) }}
-              </p>
-              <p v-if="centralAuthConflict">{{ $t("central_mfa.conflict") }}</p>
-              <ul>
-                <li v-for="(issue, index) in centralAuthIssues" :key="index">
-                  {{ centralIssueText(issue) }}
-                </li>
-              </ul>
-              <p>{{ $t("central_mfa.scope") }}</p>
-              <p>{{ $t("central_mfa.recovery") }}</p>
-              <p
-                v-if="
-                  centralAuth === 'idp_mfa' ||
-                  configuredCentralAuth === 'idp_mfa'
-                "
-                role="alert"
-              >
-                {{ $t("central_mfa.password_disabled") }}
-              </p>
-              <p>{{ $t("central_mfa.factors") }}</p>
-            </section>
             <!-- advanced options -->
             <cv-accordion class="maxwidth mg-bottom">
               <cv-accordion-item>
@@ -543,32 +498,6 @@
         </cv-tile>
       </cv-column>
     </cv-row>
-    <!-- Same typed-confirmation pattern as NsDangerDeleteModal; not recovery reset. -->
-    <NsModal
-      kind="danger"
-      size="default"
-      :visible="!!centralCutoverPending"
-      :primary-button-disabled="centralCutoverInput !== 'idp_mfa'"
-      @modal-hidden="closeCentralCutover"
-      @secondary-click="closeCentralCutover"
-      @primary-click="confirmCentralCutover"
-    >
-      <template slot="title">{{ $t("central_mfa.confirm_title") }}</template>
-      <template slot="content">
-        <p>{{ $t("central_mfa.confirm_password") }}</p>
-        <p>{{ $t("central_mfa.confirm_sessions") }}</p>
-        <p>{{ $t("central_mfa.confirm_recovery") }}</p>
-        <p>{{ $t("central_mfa.factors") }}</p>
-        <cv-text-input
-          :label="$t('central_mfa.confirm_type')"
-          v-model="centralCutoverInput"
-        />
-      </template>
-      <template slot="secondary-button">{{ $t("settings.cancel") }}</template>
-      <template slot="primary-button">{{
-        $t("central_mfa.confirm_button")
-      }}</template>
-    </NsModal>
     <NsModal
       kind="danger"
       size="default"
@@ -645,14 +574,6 @@ export default {
       isSmarthostMailEnabled: false,
       isSsoAutoRegistrationEnabled: false,
       isSsoEnabled: false,
-      centralAuth: "legacy",
-      configuredCentralAuth: "legacy",
-      centralCutoverPending: false,
-      centralCutoverInput: "",
-      centralCutoverApproved: "",
-      centralCutoverRequestedSnapshot: "",
-      centralAuthStatus: null,
-      centralAuthSnapshot: "",
       ssoIdpModule: "",
       ssoDomain: "",
       ssoAdminGroup: "",
@@ -708,101 +629,8 @@ export default {
   },
   computed: {
     ...mapState(["instanceName", "core", "appName"]),
-    centralCutoverSnapshot() {
-      // Cover every submitted value and the persisted migration baseline.
-      return JSON.stringify([
-        this.configuredCentralAuth,
-        this.setupModeState,
-        this.centralAuth,
-        this.host,
-        this.isLetsEncryptEnabled,
-        this.isHttpToHttpsEnabled,
-        this.setupMode,
-        this.mailerFrom,
-        this.isSmarthostMailEnabled,
-        this.isSsoEnabled,
-        this.ssoIdpModule,
-        this.ssoDomain,
-        this.ssoAdminGroup,
-        this.isSsoAutoRegistrationEnabled,
-        this.isAdEnabled,
-        this.adDomain,
-        this.adUserGroup,
-        this.adAdminGroup,
-        this.adUserSearchBase,
-        this.adNestedGroups,
-      ]);
-    },
-    centralAuthConflict() {
-      return (
-        this.setupMode !== "managed" || !this.isSsoEnabled || this.isAdEnabled
-      );
-    },
-    centralAuthCurrentSnapshot() {
-      return JSON.stringify([
-        this.centralAuth,
-        this.setupMode,
-        this.isSsoEnabled,
-        this.isAdEnabled,
-        this.ssoIdpModule,
-        this.ssoDomain,
-      ]);
-    },
-    centralAuthReadiness() {
-      if (
-        this.loading.getConfiguration ||
-        this.loading.configureModule ||
-        this.error.getConfiguration ||
-        this.error.configureModule ||
-        !this.centralAuthStatus ||
-        this.centralAuthCurrentSnapshot !== this.centralAuthSnapshot
-      )
-        return "unknown";
-      if (this.centralAuth === "legacy")
-        return this.centralAuthStatus.state === "legacy" ? "legacy" : "unknown";
-      if (
-        this.centralAuthConflict ||
-        this.centralAuthStatus.state === "blocked" ||
-        this.centralAuthStatus.issues.length
-      )
-        return "blocked";
-      return this.centralAuthStatus.state === "ready" ? "ready" : "unknown";
-    },
-    centralAuthIssues() {
-      return this.centralAuthStatus ? this.centralAuthStatus.issues : [];
-    },
-  },
-  watch: {
-    centralCutoverSnapshot: {
-      // Immediate invalidation also catches edit-and-revert in one render tick.
-      sync: true,
-      handler() {
-        this.closeCentralCutover();
-      },
-    },
-    centralAuthCurrentSnapshot(current) {
-      if (current === this.centralAuthSnapshot) return;
-      this.centralAuthStatus = null;
-      this.centralAuthSnapshot = "";
-      this.settingsTaskListeners = this.settingsTaskListeners.filter(
-        (entry) => {
-          if (
-            ["get-configuration", "configure-module"].includes(entry.action)
-          ) {
-            this.core.$root.$off(entry.name, entry.callback);
-            return false;
-          }
-          return true;
-        }
-      );
-      this.loading.getConfiguration = false;
-      this.loading.configureModule = false;
-      this.clearRecoveryCredentials();
-    },
   },
   created() {
-    this.settingsTasksActive = true;
-    this.settingsTaskListeners = [];
     this.getConfiguration();
   },
   beforeRouteEnter(to, from, next) {
@@ -812,94 +640,28 @@ export default {
     });
   },
   beforeRouteLeave(to, from, next) {
-    this.disposeSettingsTasks();
     clearInterval(this.urlCheckInterval);
     this.clearRecoveryCredentials();
     next();
   },
   beforeDestroy() {
-    this.disposeSettingsTasks();
     this.clearRecoveryCredentials();
   },
   methods: {
-    centralIssueText(issue) {
-      const known = [
-        "idp_mfa_not_ready",
-        "idp_unavailable",
-        "sso_disabled",
-        "ad_enabled",
-        "unlinked_accounts",
-        "unsupported_session_provider",
-        "local_2fa_required",
-      ];
-      return this.$t(
-        known.includes(issue)
-          ? "central_mfa.issue_" + issue
-          : "central_mfa.issue_unknown"
-      );
-    },
-    disposeSettingsTasks() {
-      this.closeCentralCutover();
-      this.settingsTasksActive = false;
-      this.centralAuthStatus = null;
-      for (const entry of this.settingsTaskListeners)
-        this.core.$root.$off(entry.name, entry.callback);
-      this.settingsTaskListeners = [];
-    },
-    registerSettingsTask(name, handler) {
-      const match = name.match(
-        /^(.*)-(?:aborted|completed|validation-failed)-(.+)$/
-      );
-      const action = match[1];
-      const eventId = match[2];
-      // Superseded requests cannot update this view, even before navigation.
-      this.settingsTaskListeners = this.settingsTaskListeners.filter(
-        (entry) => {
-          if (entry.action === action && entry.eventId !== eventId) {
-            this.core.$root.$off(entry.name, entry.callback);
-            return false;
-          }
-          return true;
-        }
-      );
-      const requestSnapshot = this.centralAuthCurrentSnapshot;
-      const callback = (...args) => {
-        if (
-          !this.settingsTasksActive ||
-          (["get-configuration", "configure-module"].includes(action) &&
-            requestSnapshot !== this.centralAuthCurrentSnapshot)
-        )
-          return;
-        this.settingsTaskListeners = this.settingsTaskListeners.filter(
-          (entry) => {
-            if (entry.action === action && entry.eventId === eventId) {
-              this.core.$root.$off(entry.name, entry.callback);
-              return false;
-            }
-            return true;
-          }
-        );
-        handler(...args);
-      };
-      this.settingsTaskListeners.push({ name, callback, action, eventId });
-      this.core.$root.$on(name, callback);
-    },
     async getConfiguration() {
-      this.closeCentralCutover();
-      this.centralAuthStatus = null;
       this.loading.getConfiguration = true;
       this.error.getConfiguration = "";
       const taskAction = "get-configuration";
       const eventId = this.getUuid();
 
       // register to task error
-      this.registerSettingsTask(
+      this.core.$root.$once(
         `${taskAction}-aborted-${eventId}`,
         this.getConfigurationAborted
       );
 
       // register to task completion
-      this.registerSettingsTask(
+      this.core.$root.$once(
         `${taskAction}-completed-${eventId}`,
         this.getConfigurationCompleted
       );
@@ -916,30 +678,20 @@ export default {
       );
       const err = res[0];
 
-      if (!this.settingsTasksActive) return;
       if (err) {
-        this.error.getConfiguration = this.$t("error.generic_error");
+        console.error(`error creating task ${taskAction}`, err);
+        this.error.getConfiguration = this.getErrorMessage(err);
         this.loading.getConfiguration = false;
         return;
       }
     },
-    getConfigurationAborted() {
+    getConfigurationAborted(taskResult, taskContext) {
+      console.error(`${taskContext.action} aborted`, taskResult);
       this.error.getConfiguration = this.$t("error.generic_error");
       this.loading.getConfiguration = false;
     },
     getConfigurationCompleted(taskContext, taskResult) {
-      this.closeCentralCutover();
       const config = taskResult.output;
-      this.centralAuth =
-        config.central_auth === undefined ? "legacy" : config.central_auth;
-      this.configuredCentralAuth = this.centralAuth;
-      const status = config.central_auth_status;
-      this.centralAuthStatus =
-        status &&
-        ["legacy", "blocked", "ready"].includes(status.state) &&
-        Array.isArray(status.issues)
-          ? { state: status.state, issues: status.issues }
-          : null;
       this.host = config.host;
       this.mailerFrom = config.mailer_from;
       this.isSmarthostMailEnabled = config.smarthost_mail;
@@ -960,7 +712,6 @@ export default {
       this.adAdminGroup = config.ad_admin_group;
       this.adUserSearchBase = config.ad_user_search_base;
       this.adNestedGroups = config.ad_nested_groups;
-      this.centralAuthSnapshot = this.centralAuthCurrentSnapshot;
 
       this.loading.getConfiguration = false;
       if (config.setup_mode !== "manual" && !this.adDomains.length) {
@@ -973,13 +724,6 @@ export default {
       this.clearErrors(this);
 
       let isValidationOk = true;
-      if (
-        !["legacy", "idp_mfa"].includes(this.centralAuth) ||
-        (this.centralAuth === "idp_mfa" && this.centralAuthConflict)
-      ) {
-        this.error.configureModule = this.$t("central_mfa.conflict");
-        isValidationOk = false;
-      }
       if (!this.host) {
         this.error.host = "common.required";
 
@@ -1069,9 +813,7 @@ export default {
       for (const validationError of validationErrors) {
         const param = validationError.parameter;
         // set i18n error message
-        if (Object.prototype.hasOwnProperty.call(this.error, param))
-          this.error[param] = this.$t("error.generic_error");
-        this.error.configureModule = this.$t("error.generic_error");
+        this.error[param] = this.$t("settings." + validationError.error);
 
         if (!focusAlreadySet) {
           this.focusElement(param);
@@ -1079,73 +821,30 @@ export default {
         }
       }
     },
-    closeCentralCutover() {
-      this.centralCutoverPending = false;
-      this.centralCutoverInput = "";
-      this.centralCutoverApproved = "";
-      this.centralCutoverRequestedSnapshot = "";
-    },
-    confirmCentralCutover() {
-      if (
-        !this.settingsTasksActive ||
-        !this.centralCutoverPending ||
-        this.centralCutoverInput !== "idp_mfa" ||
-        this.centralCutoverRequestedSnapshot !== this.centralCutoverSnapshot
-      ) {
-        this.closeCentralCutover();
-        return;
-      }
-      const approved = this.centralCutoverRequestedSnapshot;
-      this.closeCentralCutover();
-      this.centralCutoverApproved = approved;
-      this.configureModule();
-    },
     async configureModule() {
-      if (
-        !this.settingsTasksActive ||
-        this.loading.getConfiguration ||
-        this.loading.configureModule ||
-        this.error.getConfiguration
-      ) {
-        this.closeCentralCutover();
-        return;
-      }
       const isValidationOk = this.validateConfigureModule();
       if (!isValidationOk) {
-        this.closeCentralCutover();
         return;
       }
 
-      if (
-        this.centralAuth === "idp_mfa" &&
-        this.configuredCentralAuth !== "idp_mfa" &&
-        this.centralCutoverApproved !== this.centralCutoverSnapshot
-      ) {
-        this.centralCutoverRequestedSnapshot = this.centralCutoverSnapshot;
-        this.centralCutoverPending = true;
-        this.centralCutoverInput = "";
-        return;
-      }
-      this.closeCentralCutover();
-      this.centralAuthStatus = null;
       this.loading.configureModule = true;
       const taskAction = "configure-module";
       const eventId = this.getUuid();
 
       // register to task error
-      this.registerSettingsTask(
+      this.core.$root.$once(
         `${taskAction}-aborted-${eventId}`,
         this.configureModuleAborted
       );
 
       // register to task validation
-      this.registerSettingsTask(
+      this.core.$root.$once(
         `${taskAction}-validation-failed-${eventId}`,
         this.configureModuleValidationFailed
       );
 
       // register to task completion
-      this.registerSettingsTask(
+      this.core.$root.$once(
         `${taskAction}-completed-${eventId}`,
         this.configureModuleCompleted
       );
@@ -1153,7 +852,6 @@ export default {
         this.createModuleTaskForApp(this.instanceName, {
           action: taskAction,
           data: {
-            central_auth: this.centralAuth,
             host: this.host,
             lets_encrypt: this.isLetsEncryptEnabled,
             http2https: this.isHttpToHttpsEnabled,
@@ -1185,14 +883,15 @@ export default {
       );
       const err = res[0];
 
-      if (!this.settingsTasksActive) return;
       if (err) {
-        this.error.configureModule = this.$t("error.generic_error");
+        console.error(`error creating task ${taskAction}`, err);
+        this.error.configureModule = this.getErrorMessage(err);
         this.loading.configureModule = false;
         return;
       }
     },
-    configureModuleAborted() {
+    configureModuleAborted(taskResult, taskContext) {
+      console.error(`${taskContext.action} aborted`, taskResult);
       this.error.configureModule = this.$t("error.generic_error");
       this.loading.configureModule = false;
     },
@@ -1208,11 +907,11 @@ export default {
       const taskAction = "list-user-domains";
       const eventId = this.getUuid();
 
-      this.registerSettingsTask(
+      this.core.$root.$once(
         `${taskAction}-aborted-${eventId}`,
         this.listUserDomainsAborted
       );
-      this.registerSettingsTask(
+      this.core.$root.$once(
         `${taskAction}-completed-${eventId}`,
         this.listUserDomainsCompleted
       );
@@ -1228,13 +927,14 @@ export default {
         })
       );
       const err = res[0];
-      if (!this.settingsTasksActive) return;
       if (err) {
-        this.error.listUserDomains = this.$t("error.generic_error");
+        console.error(`error creating task ${taskAction}`, err);
+        this.error.listUserDomains = this.getErrorMessage(err);
         this.loading.listUserDomains = false;
       }
     },
-    listUserDomainsAborted() {
+    listUserDomainsAborted(taskResult, taskContext) {
+      console.error(`${taskContext.action} aborted`, taskResult);
       this.error.listUserDomains = this.$t("error.generic_error");
       this.loading.listUserDomains = false;
     },
@@ -1244,11 +944,11 @@ export default {
       const taskAction = "list-installed-modules";
       const eventId = this.getUuid();
 
-      this.registerSettingsTask(
+      this.core.$root.$once(
         `${taskAction}-aborted-${eventId}`,
         this.listIdpModulesAborted
       );
-      this.registerSettingsTask(
+      this.core.$root.$once(
         `${taskAction}-completed-${eventId}`,
         this.listIdpModulesCompleted
       );
@@ -1264,13 +964,14 @@ export default {
         })
       );
       const err = res[0];
-      if (!this.settingsTasksActive) return;
       if (err) {
-        this.error.listIdpModules = this.$t("error.generic_error");
+        console.error(`error creating task ${taskAction}`, err);
+        this.error.listIdpModules = this.getErrorMessage(err);
         this.loading.listIdpModules = false;
       }
     },
-    listIdpModulesAborted() {
+    listIdpModulesAborted(taskResult, taskContext) {
+      console.error(`${taskContext.action} aborted`, taskResult);
       this.error.listIdpModules = this.$t("error.generic_error");
       this.loading.listIdpModules = false;
     },
@@ -1282,9 +983,7 @@ export default {
         .flatMap((image) => output[image])
         .map((module) => ({
           name: module.id,
-          label: module.ui_name
-            ? `${module.ui_name} (${module.id})`
-            : module.id,
+          label: module.ui_name ? `${module.ui_name} (${module.id})` : module.id,
           value: module.id,
         }));
       this.loading.listIdpModules = false;
@@ -1338,11 +1037,11 @@ export default {
       const taskAction = "get-recovery-credentials";
       const eventId = this.getUuid();
 
-      this.registerSettingsTask(
+      this.core.$root.$once(
         `${taskAction}-aborted-${eventId}`,
         this.getRecoveryCredentialsAborted
       );
-      this.registerSettingsTask(
+      this.core.$root.$once(
         `${taskAction}-completed-${eventId}`,
         this.getRecoveryCredentialsCompleted
       );
@@ -1359,9 +1058,8 @@ export default {
         })
       );
       const err = res[0];
-      if (!this.settingsTasksActive) return;
       if (err) {
-        this.error.getRecoveryCredentials = this.$t("error.generic_error");
+        this.error.getRecoveryCredentials = this.getErrorMessage(err);
         this.loading.getRecoveryCredentials = false;
       }
     },
@@ -1403,11 +1101,11 @@ export default {
       const taskAction = "reset-recovery-password";
       const eventId = this.getUuid();
 
-      this.registerSettingsTask(
+      this.core.$root.$once(
         `${taskAction}-aborted-${eventId}`,
         this.resetRecoveryPasswordAborted
       );
-      this.registerSettingsTask(
+      this.core.$root.$once(
         `${taskAction}-completed-${eventId}`,
         this.resetRecoveryPasswordCompleted
       );
@@ -1424,9 +1122,8 @@ export default {
         })
       );
       const err = res[0];
-      if (!this.settingsTasksActive) return;
       if (err) {
-        this.error.resetRecoveryPassword = this.$t("error.generic_error");
+        this.error.resetRecoveryPassword = this.getErrorMessage(err);
         this.loading.resetRecoveryPassword = false;
       }
     },
@@ -1457,7 +1154,6 @@ export default {
   margin-bottom: $spacing-03;
 }
 
-.central-auth-settings,
 .setup-settings,
 .ad-settings,
 .mail-settings,

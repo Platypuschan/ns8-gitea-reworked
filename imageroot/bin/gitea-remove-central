@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+# Leave the central MFA mode of earlier releases: runs after an update and
+# after a restore. Idempotent; the token is revoked by the next reconciliation.
+import sys
+import gitea_central_removal
+
+if gitea_central_removal.remove_settings():
+    print("The central MFA mode of an earlier release was removed.", file=sys.stderr)

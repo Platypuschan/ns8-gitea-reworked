@@ -1,0 +1,13 @@
+#!/bin/bash
+
+#
+# Copyright (C) 2026
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+set -Eeuo pipefail
+exec 1>&2
+
+# Leave the central MFA mode of releases up to 0.4.30 before the restart and
+# the reconciliation below pick up the files.
+gitea-remove-central

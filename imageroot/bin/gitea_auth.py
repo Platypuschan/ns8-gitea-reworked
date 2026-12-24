@@ -380,10 +380,6 @@ def recovery_admin_user() -> dict[str, str] | None:
 
 
 def ensure_recovery_admin() -> None:
-    from gitea_central import desired, recovery_uid
-    if desired():
-        recovery_uid()  # Never recreate/adopt a reserved name after cutover.
-        return
     if recovery_admin_user() is not None:
         return
 
@@ -423,11 +419,6 @@ def ensure_recovery_admin() -> None:
 def recovery_password_is_active(password: str) -> bool:
     """Resolve an ambiguous CLI failure without exposing the password in logs."""
 
-    from gitea_central import desired
-    if desired():
-        # An ambiguous CLI reset is reported for out-of-band retry. Never
-        # reopen or probe password Basic under central policy.
-        return False
     port = os.environ.get("TCP_PORT", "").strip()
     if not port.isdigit():
         return False
@@ -895,11 +886,6 @@ def restart_gitea() -> None:
 def reconcile_sso() -> None:
     """Keep the OIDC source of the IdP in sync with the module settings."""
 
-    from gitea_central import desired, preflight, reconcile_source
-    if desired():
-        preflight()
-        reconcile_source()
-        return
     config = read_sso_config()
     sources = list_auth_sources()
     matches = [s for s in sources if s["name"] == SSO_SOURCE_NAME]
@@ -956,6 +942,8 @@ def reconcile_sso() -> None:
         "--secret", registration["client_secret"],
         "--auto-discover-url", discovery,
         "--scopes", SSO_SCOPES,
+        # Two-factor authentication is the user's own choice in Gitea.
+        "--skip-local-2fa=false",
     ]
     if config.admin_group:
         arguments += ["--group-claim-name", SSO_GROUPS_CLAIM, "--admin-group", config.admin_group]
@@ -988,6 +976,11 @@ def reconcile(strict_sso: bool = False) -> None:
         return
     config = read_auth_config()
     wait_for_gitea()
+    try:
+        import gitea_central_removal
+        gitea_central_removal.revoke_automation_token()
+    except Exception as exc:  # retried by the next reconciliation
+        print(f"The private automation token of an earlier release was not revoked: {type(exc).__name__}.", file=sys.stderr)
     ensure_recovery_admin()
     try:
         reconcile_ad(config)
@@ -1158,13 +1151,8 @@ class GiteaApi:
         if not port.isdigit():
             raise ReconcileError("TCP_PORT is missing or invalid.")
         self.base = f"http://127.0.0.1:{port}/api/v1"
-        from gitea_central import desired, automation_credentials, recovery_uid
-        if desired():
-            credentials = automation_credentials(recovery_uid())
-            authorization = f"token {credentials['token']}"
-        else:
-            token = base64.b64encode(f"{credentials['username']}:{credentials['password']}".encode()).decode()
-            authorization = f"Basic {token}"
+        token = base64.b64encode(f"{credentials['username']}:{credentials['password']}".encode()).decode()
+        authorization = f"Basic {token}"
         self.headers = {"Authorization": authorization, "Content-Type": "application/json"}
 
     def request(self, method: str, path: str, body: object = None) -> object:
@@ -1298,12 +1286,6 @@ def revoke_sso_access() -> dict[str, object]:
 
 def revoke_main() -> int:
     with authentication_lock():
-        try:
-            from gitea_central import heal_epoch_drift
-            if heal_epoch_drift():
-                print("Gitea SSO source follows the new IdP MFA epoch.", file=sys.stderr)
-        except Exception as exc:  # never block the revocation run
-            print(f"IdP MFA epoch check failed with {type(exc).__name__}.", file=sys.stderr)
         try:
             report = revoke_sso_access()
         except ReconcileError as exc:
