@@ -50,10 +50,6 @@ agent.write_envfile(
 )
 os.chmod("gitea-db.env", 0o600)
 
-# The first UI configuration requires a one-time choice between Gitea's
-# interactive installer and the NS8-managed setup.
-agent.write_envfile(
-    "gitea-setup.env",
-    {"GITEA_SETUP_MODE": "pending"},
-)
-os.chmod("gitea-setup.env", 0o600)
+# The first configuration chooses the mode (sso, ad, local or manual) once.
+agent.write_envfile("gitea-mode.env", {"GITEA_MODE": "pending"})
+os.chmod("gitea-mode.env", 0o600)

@@ -5,7 +5,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 
-"""Reconcile Gitea's local recovery account and managed AD login source."""
+"""Reconcile the authentication of a Gitea instance according to its mode.
+
+Modes (fixed at the first configuration): sso, ad, local, manual. Only the
+first three are managed by this module; manual belongs to Gitea."""
 
 from __future__ import annotations
 
@@ -28,23 +31,25 @@ from pathlib import Path
 
 
 AUTH_ENV_FILE = "gitea-auth.env"
-SETUP_ENV_FILE = "gitea-setup.env"
+SETUP_ENV_FILE = "gitea-mode.env"
+MODES = {"sso", "ad", "local", "manual"}
+MANAGED_MODES = {"sso", "ad", "local"}
 RECOVERY_ENV_FILE = "gitea-recovery.env"
 LOCK_FILE = ".gitea-auth.lock"
 MANAGED_SOURCE_NAME = "NS8 Active Directory"
 SSO_ENV_FILE = "gitea-sso.env"
 SSO_SOURCE_NAME = "ns8-sso"
 SSO_SCOPES = "profile email"
-SSO_BLOCKED = "blocked"
 SSO_GROUPS_CLAIM = "groups"
 REVOKE_LOCKS_FILE = "gitea-sso-locks.json"
 REVOKE_STATUS_FILE = "gitea-sso-revoke-status.json"
-SSO_BLOCK_CLAIM = "ns8-sso-disabled"
 RECOVERY_USERNAME = "ns8-recovery-admin"
 RECOVERY_EMAIL = "ns8-recovery-admin@localhost.invalid"
 RECOVERY_PASSWORD_KEY = "GITEA_RECOVERY_PASSWORD"
 RECOVERY_USERNAME_KEY = "GITEA_RECOVERY_USERNAME"
-CONTAINER_LDAP_HOST = "10.0.2.2"
+# The core adds this name to the node /etc/hosts file (VPN address of the node);
+# Podman copies it into the container. It reaches the LDAP proxy of the node.
+CONTAINER_LDAP_HOST = "cluster-localnode"
 LDAP_MATCHING_RULE_IN_CHAIN = "1.2.840.113556.1.4.1941"
 LDAP_BITWISE_AND = "1.2.840.113556.1.4.803"
 
@@ -59,8 +64,6 @@ class DomainUnavailableError(ReconcileError):
 
 @dataclass(frozen=True)
 class AuthConfig:
-    enabled: bool
-    managed: bool
     domain: str
     user_group: str
     admin_group: str
@@ -76,8 +79,6 @@ def parse_bool(value: object, default: bool = False) -> bool:
 
 def default_auth_environment() -> dict[str, str]:
     return {
-        "GITEA_AUTH_ENABLED": "false",
-        "GITEA_AUTH_SOURCE_MANAGED": "false",
         "GITEA_AUTH_DOMAIN": "",
         "GITEA_AUTH_USER_GROUP": "gitea-user",
         "GITEA_AUTH_ADMIN_GROUP": "gitea-admin",
@@ -87,11 +88,8 @@ def default_auth_environment() -> dict[str, str]:
 
 
 def config_from_environment(values: dict[str, str]) -> AuthConfig:
-    defaults = default_auth_environment()
-    merged = defaults | values
+    merged = default_auth_environment() | values
     return AuthConfig(
-        enabled=parse_bool(merged["GITEA_AUTH_ENABLED"]),
-        managed=parse_bool(merged["GITEA_AUTH_SOURCE_MANAGED"]),
         domain=merged["GITEA_AUTH_DOMAIN"].strip(),
         user_group=merged["GITEA_AUTH_USER_GROUP"].strip(),
         admin_group=merged["GITEA_AUTH_ADMIN_GROUP"].strip(),
@@ -110,13 +108,13 @@ def read_auth_config() -> AuthConfig:
     return config_from_environment(values)
 
 
-def read_setup_mode() -> str:
+def read_mode() -> str:
     import agent
 
     values = agent.read_envfile(SETUP_ENV_FILE)
-    mode = values.get("GITEA_SETUP_MODE", "").strip().lower()
-    if mode not in {"pending", "manual", "managed"}:
-        raise ReconcileError("The stored Gitea setup mode is invalid.")
+    mode = values.get("GITEA_MODE", "").strip().lower()
+    if mode not in MODES | {"pending"}:
+        raise ReconcileError("The stored Gitea mode is invalid.")
     return mode
 
 
@@ -145,7 +143,6 @@ def run_gitea(
     *,
     secrets: tuple[str, ...] = (),
     redact_stdout: bool = False,
-    sensitive_stdout: bool = False,
 ) -> str:
     command = [
         "podman",
@@ -174,7 +171,7 @@ def run_gitea(
 
     if result.returncode != 0:
         detail = result.stderr.strip()
-        if not redact_stdout and not sensitive_stdout and result.stdout.strip():
+        if not redact_stdout and result.stdout.strip():
             detail = f"{detail}\n{result.stdout.strip()}".strip()
         detail = sanitize(detail, secrets) or f"exit status {result.returncode}"
         raise ReconcileError(f"Gitea administration command failed: {detail}")
@@ -441,9 +438,9 @@ def recovery_password_is_active(password: str) -> bool:
 def reset_recovery_password() -> None:
     """Replace and persist the managed recovery administrator password."""
 
-    if read_setup_mode() != "managed":
+    if read_mode() not in MANAGED_MODES:
         raise ReconcileError(
-            "Recovery credentials are available only in NS8-managed setup mode."
+            "Recovery credentials are available only in the sso, ad and local modes."
         )
 
     wait_for_gitea()
@@ -705,35 +702,6 @@ def ldap_source_arguments(settings: dict[str, object]) -> list[str]:
     ]
 
 
-def disable_managed_source(sources: list[dict[str, str]]) -> None:
-    matches = [source for source in sources if source["name"] == MANAGED_SOURCE_NAME]
-    if len(matches) > 1:
-        raise ReconcileError(
-            f"More than one authentication source is named {MANAGED_SOURCE_NAME!r}."
-        )
-    if not matches:
-        return
-    source = matches[0]
-    if not source["type"].startswith("LDAP") or "BindDN" not in source["type"]:
-        # An incompatible source cannot have been created by this module. Do
-        # not modify it, even if an earlier failed enable attempt set the
-        # internal ownership marker.
-        return
-    if source["enabled"] == "false":
-        return
-    run_gitea(
-        [
-            "admin",
-            "auth",
-            "update-ldap",
-            "--id",
-            source["id"],
-            "--not-active",
-            "--disable-synchronize-users",
-        ]
-    )
-
-
 def apply_managed_source(
     sources: list[dict[str, str]], settings: dict[str, object]
 ) -> None:
@@ -760,32 +728,19 @@ def apply_managed_source(
 
 def reconcile_ad(config: AuthConfig) -> None:
     sources = list_auth_sources()
-
-    if not config.enabled:
-        if not config.managed:
-            return
-        disable_managed_source(sources)
-        return
-
     try:
         settings = resolve_ad_settings(config)
     except DomainUnavailableError as exc:
-        # If the domain was removed from NS8, do not leave a stale managed
-        # source enabled. Other transient LDAP errors preserve the last known
-        # working configuration so Gitea can recover when AD comes back.
-        disable_managed_source(sources)
-        # A restored or cloned module can refer to a domain that has not yet
-        # been installed in the target cluster. Keep the recovery account and
-        # web route usable; a later domain event retries reconciliation.
-        print(f"Gitea managed AD login is inactive: {exc}", file=sys.stderr)
+        # A restored or cloned module can refer to a domain that is not
+        # installed in the target cluster yet. Keep the recovery account and
+        # the web route usable; the user-domain-changed event retries.
+        print(f"Gitea AD login is inactive: {exc}", file=sys.stderr)
         return
     apply_managed_source(sources, settings)
 
 
 @dataclass(frozen=True)
 class SsoConfig:
-    enabled: bool
-    idp_module: str
     domain: str
     applied: str
     admin_group: str = ""
@@ -799,8 +754,6 @@ def read_sso_config() -> SsoConfig:
     except FileNotFoundError:
         values = {}
     return SsoConfig(
-        enabled=parse_bool(values.get("GITEA_SSO_ENABLED")),
-        idp_module=values.get("GITEA_SSO_IDP_MODULE", "").strip(),
         domain=values.get("GITEA_SSO_DOMAIN", "").strip(),
         applied=values.get("GITEA_SSO_APPLIED", "").strip(),
         admin_group=values.get("GITEA_SSO_ADMIN_GROUP", "").strip(),
@@ -813,14 +766,28 @@ def write_sso_applied(config: SsoConfig, applied: str) -> None:
     agent.write_envfile(
         SSO_ENV_FILE,
         {
-            "GITEA_SSO_ENABLED": str(config.enabled).lower(),
-            "GITEA_SSO_IDP_MODULE": config.idp_module,
             "GITEA_SSO_DOMAIN": config.domain,
             "GITEA_SSO_ADMIN_GROUP": config.admin_group,
             "GITEA_SSO_APPLIED": applied,
         },
     )
     os.chmod(SSO_ENV_FILE, 0o600)
+
+
+def discover_idp() -> str:
+    """Module ID of the one OIDC provider of the cluster (service discovery)."""
+
+    import agent
+
+    rdb = agent.redis_connect(use_replica=True)
+    providers = agent.list_service_providers(rdb, "oidc", "http")
+    ids = sorted({str(p.get("module_id", "")) for p in providers if p.get("module_id")})
+    if len(ids) != 1:
+        raise ReconcileError(
+            "Exactly one OIDC provider module is required, found "
+            f"{len(ids)}. Install the idp-reworked module first."
+        )
+    return ids[0]
 
 
 def application_host() -> str:
@@ -834,7 +801,7 @@ def application_host() -> str:
     return host
 
 
-def register_sso_client(config: SsoConfig, host: str) -> dict[str, str]:
+def register_sso_client(config: SsoConfig, host: str, idp_module: str) -> dict[str, str]:
     """Create or update this module's OIDC client; the IdP keeps its secret."""
 
     import agent.tasks
@@ -842,7 +809,7 @@ def register_sso_client(config: SsoConfig, host: str) -> dict[str, str]:
     callback = f"https://{host}/user/oauth2/{SSO_SOURCE_NAME}/callback"
     try:
         response = agent.tasks.run(
-            agent_id="module/" + config.idp_module,
+            agent_id="module/" + idp_module,
             action="register-client",
             data={
                 "domain": config.domain,
@@ -867,7 +834,7 @@ def register_sso_client(config: SsoConfig, host: str) -> dict[str, str]:
         ) from None
     if response.get("exit_code") != 0:
         raise ReconcileError(
-            f"The IdP {config.idp_module} rejected register-client for domain "
+            f"The IdP {idp_module} rejected register-client for domain "
             f"{config.domain}. Check that the module is bound to the domain."
         )
     output = response.get("output")
@@ -898,31 +865,9 @@ def reconcile_sso() -> None:
             "It was not modified."
         )
 
-    if not config.enabled:
-        if config.applied and source is not None:
-            try:
-                run_gitea(["admin", "auth", "delete", "--id", source["id"]])
-            except ReconcileError as exc:
-                # Gitea refuses to delete a source that accounts still use and
-                # has no switch to deactivate it. Block every login instead:
-                # no IdP token carries this claim.
-                print(f"The SSO source could not be deleted: {exc}", file=sys.stderr)
-                if config.applied != SSO_BLOCKED:
-                    run_gitea(
-                        [
-                            "admin", "auth", "update-oauth", "--id", source["id"],
-                            "--required-claim-name", SSO_BLOCK_CLAIM,
-                            "--required-claim-value", SSO_BLOCK_CLAIM,
-                        ]
-                    )
-                    write_sso_applied(config, SSO_BLOCKED)
-                return
-        if config.applied:
-            write_sso_applied(config, "")
-        return
-
     host = application_host()
-    registration = register_sso_client(config, host)
+    idp_module = discover_idp()
+    registration = register_sso_client(config, host, idp_module)
     discovery = registration["issuer"].rstrip("/") + "/.well-known/openid-configuration"
     fingerprint = hashlib.sha256(
         "\0".join(
@@ -949,9 +894,6 @@ def reconcile_sso() -> None:
         arguments += ["--group-claim-name", SSO_GROUPS_CLAIM, "--admin-group", config.admin_group]
     elif source is not None:
         arguments += ["--group-claim-name", "", "--admin-group", ""]
-    if source is not None:
-        # Clear a block left by an earlier disable operation.
-        arguments += ["--required-claim-name", "", "--required-claim-value", ""]
     secret = registration["client_secret"]
     if source is None:
         run_gitea(["admin", "auth", "add-oauth", *arguments], secrets=(secret,))
@@ -968,31 +910,25 @@ def reconcile_sso() -> None:
     write_sso_applied(config, fingerprint)
 
 
-def reconcile(strict_sso: bool = False) -> None:
-    # The web installer and all manually created authentication sources belong
-    # exclusively to Gitea in manual mode. Pending instances have not made the
-    # one-time setup choice yet.
-    if read_setup_mode() != "managed":
+def reconcile(strict: bool = False) -> None:
+    """Apply the mode. Manual and pending instances belong to Gitea."""
+
+    mode = read_mode()
+    if mode not in MANAGED_MODES:
         return
-    config = read_auth_config()
     wait_for_gitea()
-    try:
-        import gitea_central_removal
-        gitea_central_removal.revoke_automation_token()
-    except Exception as exc:  # retried by the next reconciliation
-        print(f"The private automation token of an earlier release was not revoked: {type(exc).__name__}.", file=sys.stderr)
     ensure_recovery_admin()
     try:
-        reconcile_ad(config)
-    finally:
-        try:
+        if mode == "ad":
+            reconcile_ad(read_auth_config())
+        elif mode == "sso":
             reconcile_sso()
-        except ReconcileError as exc:
-            # Restore, clone and domain events must not fail because an IdP
-            # is temporarily missing; configure-module passes --strict-sso.
-            print(f"Gitea SSO reconciliation failed: {exc}", file=sys.stderr)
-            if strict_sso:
-                raise
+    except ReconcileError as exc:
+        # Restore, clone and domain events must not fail because the IdP or
+        # the domain is temporarily missing; configure-module passes --strict.
+        print(f"Gitea {mode} reconciliation failed: {exc}", file=sys.stderr)
+        if strict:
+            raise
 
 
 # ---------------------------------------------------------------------------
@@ -1003,14 +939,14 @@ def reconcile(strict_sso: bool = False) -> None:
 # ---------------------------------------------------------------------------
 
 
-def idp_access_group(config: SsoConfig) -> str:
+def idp_access_group(config: SsoConfig, idp_module: str) -> str:
     """The LDAP group the administrator selected for this client at the IdP."""
 
     import agent.tasks
 
     try:
         response = agent.tasks.run(
-            agent_id="module/" + config.idp_module,
+            agent_id="module/" + idp_module,
             action="get-client-access",
             data={"domain": config.domain},
             extra={"isNotificationHidden": True},
@@ -1121,12 +1057,7 @@ def linked_sso_users() -> list[str]:
     query = (
         'select u.name from external_login_user e join "user" u on u.id = e.user_id '
         "join login_source s on s.id = e.login_source_id "
-        f"where s.name = '{SSO_SOURCE_NAME}' "
-        # Native OAuth-primary accounts store their subject on user, without
-        # necessarily having an external_login_user row. Never match by name/email.
-        'union select u.name from "user" u join login_source s on s.id = u.login_source '
-        f"where s.name = '{SSO_SOURCE_NAME}' and u.login_type = 6 "
-        "and u.login_name <> '' order by 1;"
+        f"where s.name = '{SSO_SOURCE_NAME}' order by u.name;"
     )
     try:
         result = subprocess.run(
@@ -1220,11 +1151,12 @@ def write_revoke_status(**values: object) -> None:
 def revoke_sso_access() -> dict[str, object]:
     """Lock SSO accounts outside the IdP access group; unlock returning ones."""
 
-    if read_setup_mode() != "managed":
-        return {"skipped": "not managed"}
+    if read_mode() != "sso":
+        return {"skipped": "not in sso mode"}
     config = read_sso_config()
-    if not (config.enabled and config.idp_module and config.domain):
-        return {"skipped": "sso disabled"}
+    if not config.domain:
+        return {"skipped": "no domain"}
+    idp_module = discover_idp()
     if subprocess.run(
         ["systemctl", "--user", "is-active", "--quiet", "gitea-app.service"], check=False
     ).returncode != 0:
@@ -1233,7 +1165,7 @@ def revoke_sso_access() -> dict[str, object]:
     if credentials is None:
         raise ReconcileError("The recovery administrator is not available.")
 
-    group = idp_access_group(config)
+    group = idp_access_group(config, idp_module)
     members = ldap_group_members(config.domain, group)
     api = GiteaApi(credentials)
     accounts = api.users()
@@ -1304,26 +1236,20 @@ def revoke_main() -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    strict_sso = "--strict-sso" in (sys.argv[1:] if argv is None else argv)
-    try:
-        # ExecStartPre needs this same lock before the listener can start.
-        # Waiting for health while holding it deadlocks a fresh configure:
-        # configure -> health -> prestart -> authentication_lock.
-        # Keep reconcile's readiness recheck and every mutation under the lock.
-        if read_setup_mode() == "managed":
-            wait_for_gitea()
-        with authentication_lock():
-            reconcile(strict_sso)
-    except ReconcileError as exc:
-        print(f"Gitea authentication reconciliation failed: {exc}", file=sys.stderr)
-        return 1
-    except Exception as exc:  # Do not risk logging secrets from object reprs.
-        print(
-            "Gitea authentication reconciliation failed with an unexpected "
-            f"{type(exc).__name__}.",
-            file=sys.stderr,
-        )
-        return 1
+    strict = "--strict" in (sys.argv[1:] if argv is None else argv)
+    with authentication_lock():
+        try:
+            reconcile(strict)
+        except ReconcileError as exc:
+            print(f"Gitea authentication reconciliation failed: {exc}", file=sys.stderr)
+            return 1
+        except Exception as exc:  # Do not risk logging secrets from object reprs.
+            print(
+                "Gitea authentication reconciliation failed with an unexpected "
+                f"{type(exc).__name__}.",
+                file=sys.stderr,
+            )
+            return 1
     return 0
 
 

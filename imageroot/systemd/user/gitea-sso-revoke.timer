@@ -4,11 +4,11 @@
 #
 
 [Unit]
-Description=Lock the Gitea accounts of SSO users outside the IdP access group every 5 minutes
+Description=Lock the Gitea accounts of SSO users outside the IdP access group every minute
 
 [Timer]
 OnActiveSec=2min
-OnUnitActiveSec=5min
+OnUnitActiveSec=1min
 
 [Install]
 WantedBy=timers.target

@@ -11,49 +11,26 @@ import sys
 
 import agent
 
-
-AUTH_DEFAULTS = {
-    "GITEA_AUTH_ENABLED": "false",
-    "GITEA_AUTH_SOURCE_MANAGED": "false",
-    "GITEA_AUTH_DOMAIN": "",
-    "GITEA_AUTH_USER_GROUP": "gitea-user",
-    "GITEA_AUTH_ADMIN_GROUP": "gitea-admin",
-    "GITEA_AUTH_USER_SEARCH_BASE": "",
-    "GITEA_AUTH_NESTED_GROUPS": "false",
-}
-
-SETUP_MODES = {"pending", "manual", "managed"}
+MODES = {"pending", "sso", "ad", "local", "manual"}
 
 
 def parse_bool(value):
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
+def read_envfile_or_empty(name):
+    try:
+        return agent.read_envfile(name)
+    except FileNotFoundError:
+        return {}
+
+
 ssh_port = os.environ.get("SSH_TCP_PORT", "")
-setup_environment = agent.read_envfile("gitea-setup.env")
-setup_mode = setup_environment.get("GITEA_SETUP_MODE", "").strip().lower()
-agent.assert_exp(setup_mode in SETUP_MODES, "The stored Gitea setup mode is invalid.")
-
-try:
-    auth_environment = agent.read_envfile("gitea-auth.env")
-except FileNotFoundError:
-    auth_environment = {}
-auth = AUTH_DEFAULTS | auth_environment
-
-configuration = {
-    "host": os.environ.get("TRAEFIK_HOST", ""),
-    "http2https": os.environ.get("TRAEFIK_HTTP2HTTPS") == "True",
-    "lets_encrypt": os.environ.get("TRAEFIK_LETS_ENCRYPT") == "True",
-    "ssh_port": int(ssh_port) if ssh_port.isdigit() else 0,
-    "setup_mode": setup_mode,
-    "mailer_from": setup_environment.get("GITEA_MAILER_FROM", ""),
-    "ad_enabled": parse_bool(auth["GITEA_AUTH_ENABLED"]),
-    "ad_domain": auth["GITEA_AUTH_DOMAIN"].strip(),
-    "ad_user_group": auth["GITEA_AUTH_USER_GROUP"].strip(),
-    "ad_admin_group": auth["GITEA_AUTH_ADMIN_GROUP"].strip(),
-    "ad_user_search_base": auth["GITEA_AUTH_USER_SEARCH_BASE"].strip(),
-    "ad_nested_groups": parse_bool(auth["GITEA_AUTH_NESTED_GROUPS"]),
-}
+mode_env = agent.read_envfile("gitea-mode.env")
+mode = mode_env.get("GITEA_MODE", "").strip().lower()
+agent.assert_exp(mode in MODES, "The stored Gitea mode is invalid.")
+ad = read_envfile_or_empty("gitea-auth.env")
+sso = read_envfile_or_empty("gitea-sso.env")
 
 
 def smarthost_available():
@@ -64,22 +41,35 @@ def smarthost_available():
     return bool(smtp.get("enabled")) and bool(str(smtp.get("host", "")).strip())
 
 
-configuration["smarthost_mail"] = setup_mode == "managed" and parse_bool(
-    setup_environment.get("GITEA_MAIL_SMARTHOST", "false")
-)
-try:
-    sso_environment = agent.read_envfile("gitea-sso.env")
-except FileNotFoundError:
-    sso_environment = {}
-configuration["sso_enabled"] = setup_mode == "managed" and parse_bool(
-    sso_environment.get("GITEA_SSO_ENABLED", "false")
-)
-configuration["sso_idp_module"] = sso_environment.get("GITEA_SSO_IDP_MODULE", "").strip()
-configuration["sso_domain"] = sso_environment.get("GITEA_SSO_DOMAIN", "").strip()
-configuration["sso_admin_group"] = sso_environment.get("GITEA_SSO_ADMIN_GROUP", "").strip()
-configuration["sso_auto_registration"] = setup_mode == "managed" and parse_bool(
-    setup_environment.get("GITEA_SSO_AUTO_REGISTRATION", "false")
-)
-configuration["smarthost_available"] = smarthost_available()
+def idp_module():
+    if mode != "sso":
+        return ""
+    try:
+        providers = agent.list_service_providers(agent.redis_connect(use_replica=True), "oidc", "http")
+    except Exception:
+        return ""
+    ids = sorted({str(p.get("module_id", "")) for p in providers if p.get("module_id")})
+    return ids[0] if len(ids) == 1 else ""
+
+
+domain = ad.get("GITEA_AUTH_DOMAIN", "") if mode == "ad" else sso.get("GITEA_SSO_DOMAIN", "")
+configuration = {
+    "host": os.environ.get("TRAEFIK_HOST", ""),
+    "http2https": os.environ.get("TRAEFIK_HTTP2HTTPS") == "True",
+    "lets_encrypt": os.environ.get("TRAEFIK_LETS_ENCRYPT") == "True",
+    "ssh_port": int(ssh_port) if ssh_port.isdigit() else 0,
+    "mode": mode,
+    "mailer_from": mode_env.get("GITEA_MAILER_FROM", ""),
+    "smarthost_mail": parse_bool(mode_env.get("GITEA_MAIL_SMARTHOST", "false")),
+    "smarthost_available": smarthost_available(),
+    "domain": domain.strip(),
+    "sso_admin_group": sso.get("GITEA_SSO_ADMIN_GROUP", "").strip(),
+    "sso_auto_registration": parse_bool(mode_env.get("GITEA_SSO_AUTO_REGISTRATION", "false")),
+    "idp_module": idp_module(),
+    "ad_user_group": ad.get("GITEA_AUTH_USER_GROUP", "gitea-user").strip(),
+    "ad_admin_group": ad.get("GITEA_AUTH_ADMIN_GROUP", "gitea-admin").strip(),
+    "ad_user_search_base": ad.get("GITEA_AUTH_USER_SEARCH_BASE", "").strip(),
+    "ad_nested_groups": parse_bool(ad.get("GITEA_AUTH_NESTED_GROUPS", "false")),
+}
 
 json.dump(configuration, fp=sys.stdout)

@@ -1,353 +1,71 @@
 # Gitea for NethServer 8
 
 This repository packages [Gitea](https://about.gitea.com/) as a NethServer 8
-application. It is intended primarily for a private Git service on a local or
-otherwise trusted network.
+application for a private Git service on a local or trusted network.
 
-The module provides:
-
-- Gitea over HTTPS through the NS8 Traefik instance
-- Git over SSH on a second, dynamically allocated NS8 TCP port
-- PostgreSQL 15 with persistent application and database volumes
-- integration with the NS8 backup framework and optional mail through the
-  NS8 smarthost
-- a one-time choice between Gitea's web installer and NS8-managed setup
-- private-by-default access settings in managed setup mode
-- optional, managed Active Directory login through an NS8 account domain
-- optional single sign-on through an `idp-reworked` instance
+The module provides Gitea over HTTPS through the NS8 Traefik instance, Git over
+SSH on a second NS8 TCP port, PostgreSQL 15 with persistent volumes, backup
+through the NS8 framework and optional mail through the NS8 smarthost.
 
 ## Runtime versions
 
-Runtime images are deliberately pinned in `build-images.sh` and updated only
-through reviewed changes:
-
-- Gitea 28.5.0
-- PostgreSQL 15.20 (Alpine 3.23)
-- Node.js 26.13.1-slim for the reproducible UI build
-
-The module requires NS8 core 3.2.2 or newer. PostgreSQL stays on major version
-15 so an ordinary module update does not silently introduce a database
-major-version migration.
+Runtime images are pinned in `build-images.sh` and updated through reviewed
+Renovate pull requests: Gitea 28.5.0, PostgreSQL 15.20 (Alpine 3.23) and
+Node.js for the UI build. PostgreSQL stays on major version 15 so that an
+ordinary module update never needs a database migration. The module requires
+NS8 core 3.26.2 or newer.
 
 ## Install
 
-Add the [Platypuschan NS8 module catalog](https://github.com/Platypuschan/ns8-modules#add-the-repository)
-as a software repository and install **Gitea Reworked** from the NS8 Software
-Center.
-
-To install from the command line, use a released version number from
-[`CATALOG_VERSION`](CATALOG_VERSION) or the catalog, for example:
-
 ```bash
-add-module ghcr.io/platypuschan/gitea-reworked:0.4.5 1
+add-module ghcr.io/platypuschan/gitea-reworked:latest 1
 ```
 
-The command returns the instance ID, for example `gitea-reworked1`.
+## Modes
 
-Do not install production instances from `:latest` or a branch tag. NS8 takes
-the displayed module version from the image tag and offers updates only to
-instances with a SemVer version such as `0.3.0`; an instance installed from
-`:latest` never receives update notifications.
+The first configuration chooses one mode. It is permanent: a later change is
+not possible, and requests that name another mode are rejected.
 
-Always use the actual instance ID returned by NS8.
+- `sso`: users sign in through the NS8 IdP (`idp-reworked`). Requires `domain`
+  and exactly one OIDC provider module in the cluster. Optional
+  `sso_admin_group` and `sso_auto_registration`.
+- `ad`: users come from an NS8 Active Directory domain through an LDAP source.
+  Requires `domain`; optional `ad_user_group`, `ad_admin_group`,
+  `ad_user_search_base`, `ad_nested_groups`. Gitea synchronizes the users
+  every five minutes and deactivates those who left the group.
+- `local`: Gitea users are created in Gitea. No directory is needed.
+- `manual`: Gitea's own web installer. The module manages neither login nor
+  mail. Open Gitea immediately after saving and finish the installation.
 
-## Configure
-
-Configure the public hostname through the API or the NS8 application UI:
-
-```bash
-api-cli run module/gitea-reworked1/configure-module --data - <<'EOF'
-{
-  "host": "gitea.example.test",
-  "http2https": true,
-  "lets_encrypt": false,
-  "setup_mode": "managed"
-}
-EOF
-```
-
-Use a resolvable fully qualified hostname. Enable Let's Encrypt only when the
-hostname and challenge endpoint are publicly reachable as required by your
-certificate setup.
-
-The first successful configuration permanently selects one of two setup modes.
-The mode cannot be switched later because reopening an initialized instance's
-web installer or changing ownership of authentication settings is unsafe. To
-choose another mode, install a new instance and migrate the repositories.
-
-### Managed setup
-
-Select `managed` for an unattended, private-by-default installation. NS8 locks
-Gitea's web installer, initializes the database, and creates a local
-`ns8-recovery-admin` with an unknown random password. See
-[Recovery administrator](#recovery-administrator) before relying on it.
-
-The managed defaults are:
-
-- anonymous users must sign in
-- self-registration is disabled (accounts of SSO users can still be created
-  automatically, see [Single sign-on](#single-sign-on-with-idp-reworked))
-- newly created repositories default to private
-
-Active Directory login remains optional in this mode. If it is disabled,
-accounts can still be created and managed with Gitea's administration tools.
-
-### Manual setup with Gitea's web installer
-
-Select `manual` to use Gitea's normal first-run web installer:
+`sso`, `ad` and `local` are managed modes: the installer is locked, new
+registration is off, sign-in is required, new repositories are private, and a
+recovery administrator `ns8-recovery-admin` exists (see the *Recovery
+administrator* section of the settings page). Two-factor authentication is
+handled by Gitea alone.
 
 ```bash
-api-cli run module/gitea-reworked1/configure-module --data - <<'EOF'
-{
-  "host": "gitea.example.test",
-  "http2https": true,
-  "lets_encrypt": false,
-  "setup_mode": "manual",
-  "ad_enabled": false
-}
-EOF
-```
-
-Open the configured Gitea URL immediately and complete the installer. Until it
-is completed, anyone with network access can create the first administrator
-account. NS8 continues to own the PostgreSQL connection, HTTPS route, SSH port,
-and backups; do not replace the module-provided database settings.
-Gitea owns user creation, authentication sources, mail, and application
-security settings in this mode. The module does not create the recovery administrator
-and does not manage an Active Directory source.
-
-## Single sign-on with idp-reworked
-
-In managed setup mode Gitea can sign users in through an
-[`idp-reworked`](https://github.com/Platypuschan/ns8-idp-reworked) instance of
-the same cluster (OpenID Connect). The Settings page has a **Single sign-on**
-section; the equivalent API call is:
-
-```bash
-api-cli run module/gitea-reworked1/configure-module --data - <<'EOF'
-{
-  "host": "gitea.example.test",
-  "http2https": true,
-  "lets_encrypt": true,
-  "setup_mode": "managed",
-  "sso_enabled": true,
-  "sso_idp_module": "idp-reworked1",
-  "sso_domain": "ad.example.test",
-  "sso_auto_registration": true,
-  "sso_admin_group": "gitea-admin"
-}
-EOF
-```
-
-What the module does:
-
-- binds the user domain to itself and registers its OIDC client at the IdP
-  (the client ID is the module ID); the IdP keeps the client secret
-- creates and maintains the Gitea authentication source `ns8-sso`
-  (callback `https://<host>/user/oauth2/ns8-sso/callback`) and restarts Gitea
-  when the client secret changes
-- keeps the domain bound when SSO is switched off. The IdP deletes the client
-  of a module that loses the domain, together with its access group; if the
-  source cannot be deleted because accounts use it, the module blocks it
-  with a required claim no token carries
-- needs the authorization `idp-reworked@any:clientadm`, granted from the
-  image label. The `@any` selector exists since NS8 core 0.0.21, so the
-  minimum core version of this module is unchanged
-
-Access control:
-
-- **The registered client requires an access group.** Nobody can sign in
-  until an administrator selects an LDAP group for the client on the **Access**
-  page of the IdP. Without it the IdP refuses every login (fail closed). The
-  group is chosen on the IdP, not in Gitea.
-- `sso_auto_registration` lets Gitea create an account on the first SSO login
-  (user name from `preferred_username`). Password self-registration stays
-  disabled.
-- Accounts are linked by user name or e-mail (`ACCOUNT_LINKING=auto`), so an
-  existing Gitea account, for example one created through the AD source, is
-  linked at the first SSO login without a password prompt. This trusts the
-  IdP's user names and e-mail addresses: do not point the module at an IdP
-  that lets users choose them.
-- `sso_admin_group` (optional) names an LDAP group. The IdP puts the current
-  memberships in this group into the `groups` claim of the tokens, and Gitea
-  makes members administrators at each login and removes the right at the
-  next login after membership ends. Needs `idp-reworked` 0.1.2 or newer;
-  older IdPs ignore the request.
-
-Limits:
-
-- Removing a user from the access group stops new SSO logins at the IdP. Gitea
-  would keep their sessions, personal access tokens and SSH keys, so a timer
-  (`gitea-sso-revoke.timer`, every 5 minutes) reads the access group from the
-  IdP, reads its direct members from LDAP and locks the Gitea account
-  (`prohibit_login`) of every SSO-linked user outside the group. A locked
-  account cannot sign in and its web sessions, API tokens and SSH keys stop
-  working, but nothing is deleted: when the user is a member again the timer
-  unlocks the account and everything works as before. The timer unlocks only
-  accounts it locked itself, never the recovery administrator or accounts
-  that were not linked through SSO, and it changes nothing when the IdP or
-  LDAP cannot answer or no access group is selected. The result of the last
-  run is in `gitea-sso-revoke-status.json` in the module state directory.
-- Only one IdP instance is supported. Switching to another IdP instance with
-  the same user domain leaves the client in the old IdP; remove it there.
-- The IdP instance and domain are chosen from lists in the Settings page.
-
-## Two-factor authentication
-
-Two-factor authentication is Gitea's own: every user turns on TOTP or a
-security key in the own account settings. The IdP does not provide or require a
-factor. Releases up to 0.4.31 had an opt-in `central_auth: "idp_mfa"` mode; the
-first update or restore after it returns the instance to the normal managed
-configuration (password sign-in, the `ns8-sso` source without required claim
-and without skip-local-2fa) and revokes the private automation token.
-
-## Active Directory login
-
-The Settings page can create and maintain one Gitea LDAP authentication source
-from an Active Directory account domain already configured in NS8. For an example Active Directory domain, the equivalent API call is:
-
-```bash
-api-cli run module/gitea-reworked1/configure-module --data - <<'EOF'
-{
-  "host": "gitea.example.test",
-  "http2https": true,
-  "lets_encrypt": false,
-  "setup_mode": "managed",
-  "ad_enabled": true,
-  "ad_domain": "ad.example.test",
-  "ad_user_group": "gitea-user",
-  "ad_admin_group": "gitea-admin",
-  "ad_user_search_base": "CN=Users,DC=ad,DC=example,DC=test",
-  "ad_nested_groups": false
-}
-EOF
-```
-
-The rules are intentionally strict:
-
-- every user, including administrators, must be a member of `gitea-user`
-- membership in `gitea-admin` additionally grants Gitea administrator rights
-- disabled AD accounts are rejected
-- direct group membership is used by default; enable nested groups only when
-  indirect memberships are required
-
-Group names are resolved to their actual distinguished names below the AD
-domain base. They therefore do not need to remain in `CN=Users`. If the user
-search base is left blank, the module derives `CN=Users,<domain base DN>`.
-
-The module connects only to the node-local NS8 LDAP proxy. NS8 handles backend
-TLS and replica failover, while Gitea receives the current proxy port and bind
-credentials automatically. An AD outage does not stop Gitea; the last working
-source remains configured and reconciliation is retried on a domain change or
-service restart.
-
-The managed Gitea source is named `NS8 Active Directory`. If another LDAP
-source already exists under a different name, configuration stops instead of
-silently creating a duplicate or overwriting it. Review the existing source,
-then either remove it or rename the intended LDAP-via-Bind-DN source to
-`NS8 Active Directory` so the module can adopt it.
-
-### Recovery administrator
-
-The local `ns8-recovery-admin` is independent of AD and is reserved for
-break-glass access. In managed setup mode, expand **Recovery administrator** on
-the module settings page to view and copy its account name and password. The
-password is generated with a cryptographically secure random generator and is
-stored in the module state file `gitea-recovery.env` with mode `0600`; it is not
-added to the container environment or written to application logs.
-
-Use **Generate new password** to replace the current password. The old password
-stops working immediately after a successful rotation. Instances upgraded from
-a release that did not store recovery credentials show an unavailable notice:
-generating a new password is an explicit operation and does not silently
-replace a password that an operator may have set manually.
-
-Gitea's administration CLI receives recovery and LDAP bind passwords as
-command arguments. They can briefly appear in process listings on the host or
-inside the container during account changes and AD reconciliation. After a
-password-change timeout, the module checks whether the new password already
-works before publishing it. If Gitea is unreachable for that check, retry the
-rotation after service recovery if the displayed password does not work.
-
-Do not use this account for routine work. If a pre-existing account already
-uses the reserved name but is inactive or is not an administrator, the module
-refuses to take it over.
-
-## Git over SSH
-
-NS8 reserves two TCP ports for each instance:
-
-1. the internal web backend port, bound only to loopback and routed by Traefik
-2. the Git SSH port, forwarded to port 22 of the Gitea container
-
-Retrieve the assigned SSH port with:
-
-```bash
-api-cli run module/gitea-reworked1/get-configuration
-```
-
-Example output:
-
-```json
-{
-  "host": "gitea.example.test",
-  "http2https": true,
-  "lets_encrypt": false,
-  "ssh_port": 20042,
-  "setup_mode": "managed",
-  "ad_enabled": true,
-  "ad_domain": "ad.example.test",
-  "ad_user_group": "gitea-user",
-  "ad_admin_group": "gitea-admin",
-  "ad_user_search_base": "CN=Users,DC=ad,DC=example,DC=test",
-  "ad_nested_groups": false
-}
-```
-
-Gitea advertises clone URLs using that external port. A corresponding manual
-clone command is:
-
-```bash
-git clone ssh://git@gitea.example.test:20042/OWNER/REPOSITORY.git
-```
-
-The module adds the SSH port to the NS8 node firewall automatically. For a
-strictly local service, do not forward this port on the Internet-facing router
-and restrict access at the surrounding network firewall as appropriate.
-
-## Updates
-
-Create and verify an NS8 application backup before every Gitea upgrade. Review
-the Gitea release notes, then update the instance from the NS8 Software Center
-or from the command line with the new version number:
-
-```bash
-api-cli run update-module --data '{
-  "module_url": "ghcr.io/platypuschan/gitea-reworked:0.4.5",
-  "instances": ["gitea-reworked1"]
+api-cli run module/gitea1/configure-module --data '{
+  "host": "gitea.example.org", "http2https": true, "lets_encrypt": true,
+  "mode": "sso", "domain": "ad.example.org", "sso_admin_group": "gitea-admin"
 }'
 ```
 
-An instance that shows the version `latest` was installed or updated from the
-moving `:latest` tag. Update it once with the command above to a released
-version; afterwards the Software Center offers new catalog versions again.
-`force` is only needed for moving development tags such as `:latest`, because
-it makes NS8 pull the image again even if the tag is already present locally.
+In `sso` mode a timer runs every minute and locks Gitea accounts whose IdP
+access has been withdrawn.
 
-Updates and restores are supported from the base version **0.2.0** onward.
-Older releases of this module and the original NS8 Gitea module
-(`geniusdynamics/gitea`) cannot be updated to it, and their backups cannot be
-restored. Install a new instance instead.
+## Git over SSH
 
-Gitea applies its own schema migrations during startup. Wait for the Status
-page to report a healthy service before allowing users to push again.
+The pod uses Podman's default rootless network (pasta), which keeps the client
+address of published ports. Gitea and its SSH server therefore see the real
+client address without a helper process.
 
-### Rollback
+## Updates
 
-Do not downgrade only the Gitea container image after it has migrated the
-database. The safe rollback path is to restore a backup taken before the
-upgrade with the compatible module image. Keep the pre-upgrade backup until
-the updated instance has been exercised and verified.
+Updates keep the data. The first start of a new version converts the settings of
+versions up to 0.5.2 (`update-module.d/05migrate_mode`): manual and pending
+stay, a managed instance becomes `sso` if single sign-on was on, else `ad` if
+the directory login was on, else `local`. Files of the removed SSH wrapper and
+central MFA removal are deleted. Do not mix state of the removed modes by hand.
 
 ## Backup consistency
 
@@ -376,44 +94,21 @@ PostgreSQL service required by the backup hook. If downtime is not acceptable,
 at minimum schedule backups for a period with no repository pushes, attachment
 uploads, package writes, or administrative changes.
 
+
 ## Mail and smarthost
 
-In managed setup mode, Gitea sends mail only if **Send Gitea email through the
-NS8 smarthost** is enabled in the module settings (`"smarthost_mail": true`).
-The option is off for new instances and after updating from 0.1.x.
-
-- **Enabled:** the module takes host, port, encryption, and credentials from
-  the NS8 smarthost. Changes to the cluster smarthost restart the Gitea
-  container with the new values. The sender defaults to
-  `no-reply@<Gitea hostname>` instead of the SMTP login name, which may not be a
-  valid email address; set **Gitea mail sender** if the relay only accepts a
-  particular sender.
-- **Disabled, or no smarthost available:** the Gitea mailer is disabled and its
-  host, user, and password are cleared from `app.ini`. This also applies when a
-  backup is restored to a cluster without a smarthost, or when the smarthost
-  settings cannot be read at startup; mail is never sent with settings left
-  over from another system.
-
-In manual setup mode the module does not change Gitea's mail settings.
-Configure mail in the web installer or in `app.ini`. The option is not
-available in this mode. Manual instances configured with 0.1.x keep the
-smarthost values that release wrote to `app.ini` until you change them in
-Gitea.
-
-If a backup is restored or an instance is cloned into a cluster without its
-configured AD domain, Gitea still starts with the local recovery administrator
-and the managed AD source is disabled. The AD settings remain saved; adding the
-domain to the target cluster and triggering reconciliation enables the source
-again. A new explicit AD configuration still requires a domain that exists.
+In the managed modes Gitea sends mail only if **Send Gitea email through the
+NS8 smarthost** is enabled; the sender address is configurable. In `manual`
+mode the module does not change Gitea's mail settings.
 
 ## Uninstall
 
 ```bash
-remove-module --no-preserve gitea-reworked1
+remove-module --no-preserve gitea1
 ```
 
-The `--no-preserve` option permanently removes the instance data. Verify your
-backups before using it.
+`--no-preserve` removes the instance data permanently. Verify your backups
+first.
 
 ## Testing
 

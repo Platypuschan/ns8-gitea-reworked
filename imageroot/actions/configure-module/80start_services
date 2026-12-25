@@ -1,7 +1,7 @@
 #!/bin/bash
 
 #
-# Copyright (C) 2023 Nethesis S.r.l.
+# Copyright (C) 2022 Nethesis S.r.l.
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 
@@ -12,6 +12,11 @@ touch smarthost.env
 chmod 600 smarthost.env
 
 systemctl --user enable gitea.service
-systemctl --user restart gitea.service
+systemctl --user restart gitea.service postgresql-app.service gitea-app.service
 
-systemctl --user enable --now gitea-sso-revoke.timer
+# The access check of single sign-on accounts runs from a timer.
+if grep -qx 'GITEA_MODE=sso' gitea-mode.env; then
+    systemctl --user enable --now gitea-sso-revoke.timer
+else
+    systemctl --user disable --now gitea-sso-revoke.timer || true
+fi

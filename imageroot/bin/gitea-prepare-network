@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+"""Prepare the network arguments of the Gitea pod before it is created.
+
+The default rootless network (Pasta) copies the node main IP address into the
+container: a connection to the public host name of an application of the same
+node would stay inside the container. In the sso mode Gitea calls the OIDC
+provider by its public host name, so that name is mapped to the node address
+when the provider runs on this node (NS8 network documentation, case 1).
+"""
+
+import os
+import sys
+
+import agent
+
+ENV_FILE = "gitea-network.env"
+
+
+def provider_host_on_this_node() -> str:
+    if agent.read_envfile("gitea-mode.env").get("GITEA_MODE", "") != "sso":
+        return ""
+    rdb = agent.redis_connect(use_replica=True)
+    for provider in agent.list_service_providers(rdb, "oidc", "http"):
+        module_id = provider.get("module_id", "")
+        host = str(provider.get("host", "")).strip()
+        if module_id and host and rdb.hget("cluster/module_node", module_id) == os.environ["NODE_ID"]:
+            return host
+    return ""
+
+
+try:
+    host = provider_host_on_this_node()
+except Exception as exc:  # Never block the start of Gitea.
+    print(f"Cannot map the OIDC provider host: {type(exc).__name__}", file=sys.stderr)
+    host = ""
+
+arguments = f"--add-host={host}:host-gateway" if host else ""
+temporary = ENV_FILE + ".tmp"
+with open(temporary, "w", encoding="utf-8") as handle:
+    handle.write(f"GITEA_NETWORK_ARGS={arguments}\n")
+os.replace(temporary, ENV_FILE)

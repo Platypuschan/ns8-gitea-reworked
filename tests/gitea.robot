@@ -64,7 +64,7 @@ Add module for ${SCENARIO} scenario
     Set Suite Variable    ${module_id}    ${output.module_id}
 
 Configure module
-    ${configure_data} =    Set Variable    {"host":"${HOST}","http2https":true,"lets_encrypt":false,"setup_mode":"managed"}
+    ${configure_data} =    Set Variable    {"host":"${HOST}","http2https":true,"lets_encrypt":false,"mode":"local"}
     ${rc} =    Execute Command    api-cli run module/${module_id}/configure-module --data '${configure_data}'
     ...    return_rc=True    return_stdout=False
     Should Be Equal As Integers    ${rc}    0
@@ -159,13 +159,13 @@ Manual setup exposes Gitea web installer
     Should Be Equal As Integers    ${rc}    0
     &{output} =    Evaluate    ast.literal_eval(r'''${output}''')    modules=ast
     ${manual_module_id} =    Set Variable    ${output.module_id}
-    ${rc} =    Execute Command    api-cli run module/${manual_module_id}/configure-module --data '{"host":"${MANUAL_HOST}","http2https":true,"lets_encrypt":false,"setup_mode":"manual","ad_enabled":false}'
+    ${rc} =    Execute Command    api-cli run module/${manual_module_id}/configure-module --data '{"host":"${MANUAL_HOST}","http2https":true,"lets_encrypt":false,"mode":"manual"}'
     ...    return_rc=True    return_stdout=False
     Should Be Equal As Integers    ${rc}    0
     ${manual_web_port} =    Execute Command    runagent -m ${manual_module_id} printenv TCP_PORT
     ${manual_web_port} =    Strip String    ${manual_web_port}
     Wait Until Keyword Succeeds    120 seconds    2 seconds    Gitea web installer is reachable    ${manual_web_port}
-    ${mode}    ${mode_rc} =    Execute Command    runagent -m ${manual_module_id} grep -Fx 'GITEA_SETUP_MODE=manual' gitea-setup.env
+    ${mode}    ${mode_rc} =    Execute Command    runagent -m ${manual_module_id} grep -Fx 'GITEA_MODE=manual' gitea-mode.env
     ...    return_rc=True
     Should Be Equal As Integers    ${mode_rc}    0    Manual setup marker is missing: ${mode}
     ${config}    ${config_rc} =    Execute Command    runagent -m ${manual_module_id} podman exec gitea-app grep -F 'INSTALL_LOCK = false' /data/gitea/conf/app.ini
