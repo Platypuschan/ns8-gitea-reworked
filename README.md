@@ -21,7 +21,7 @@ The module provides:
 Runtime images are deliberately pinned in `build-images.sh` and updated only
 through reviewed changes:
 
-- Gitea 28.3.0
+- Gitea 28.5.0
 - PostgreSQL 15.20 (Alpine 3.23)
 - Node.js 26.13.1-slim for the reproducible UI build
 

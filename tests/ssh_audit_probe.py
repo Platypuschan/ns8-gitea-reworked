@@ -55,7 +55,7 @@ def main():
                      'slirp4netns:allow_host_loopback=true,port_handler=' + handler,
                      '-p', '127.0.0.1::22', '-v', str(folder)+':/var/log/gitea-ssh:Z',
                      '-v', str(folder/'sshd-run')+':/etc/s6/openssh/run:ro,Z',
-                     'docker.gitea.com/gitea:28.3.0'])
+                     'docker.gitea.com/gitea:28.5.0'])
                 address = run(['podman', 'port', name, '22/tcp']).stdout.strip()
                 host, port = address.rsplit(':', 1)
                 for _ in range(90):
