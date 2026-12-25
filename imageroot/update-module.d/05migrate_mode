@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+"""Convert the state of module versions up to 0.5.2 to the fixed Gitea mode.
+
+Old: gitea-setup.env (GITEA_SETUP_MODE managed|manual|pending), independent
+AD switch in gitea-auth.env and SSO switch in gitea-sso.env.
+New: gitea-mode.env with one GITEA_MODE: sso, ad, local, manual or pending.
+Idempotent: a second run, or a module that already has gitea-mode.env, is left
+untouched. Obsolete files of removed features are deleted.
+"""
+
+import os
+import shutil
+from pathlib import Path
+
+import agent
+
+
+def truthy(value):
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def read(name):
+    try:
+        return agent.read_envfile(name)
+    except FileNotFoundError:
+        return {}
+
+
+if not Path("gitea-mode.env").exists():
+    setup = read("gitea-setup.env")
+    auth = read("gitea-auth.env")
+    sso = read("gitea-sso.env")
+    old = setup.get("GITEA_SETUP_MODE", "").strip().lower() or "pending"
+    if old == "managed":
+        # Both switches may have been on; the single sign-on login wins and
+        # the directory source stays in Gitea untouched.
+        if truthy(sso.get("GITEA_SSO_ENABLED")) and sso.get("GITEA_SSO_DOMAIN", "").strip():
+            mode = "sso"
+        elif truthy(auth.get("GITEA_AUTH_ENABLED")) and auth.get("GITEA_AUTH_DOMAIN", "").strip():
+            mode = "ad"
+        else:
+            mode = "local"
+    elif old in {"manual", "pending"}:
+        mode = old
+    else:
+        raise SystemExit(f"Unknown setup mode of the previous version: {old!r}")
+    agent.write_envfile(
+        "gitea-mode.env",
+        {
+            "GITEA_MODE": mode,
+            "GITEA_MAILER_FROM": setup.get("GITEA_MAILER_FROM", ""),
+            "GITEA_MAIL_SMARTHOST": setup.get("GITEA_MAIL_SMARTHOST", "false"),
+            "GITEA_SSO_AUTO_REGISTRATION": setup.get("GITEA_SSO_AUTO_REGISTRATION", "false"),
+        },
+    )
+    os.chmod("gitea-mode.env", 0o600)
+    agent.write_envfile(
+        "gitea-auth.env",
+        {
+            "GITEA_AUTH_DOMAIN": auth.get("GITEA_AUTH_DOMAIN", ""),
+            "GITEA_AUTH_USER_GROUP": auth.get("GITEA_AUTH_USER_GROUP", "gitea-user"),
+            "GITEA_AUTH_ADMIN_GROUP": auth.get("GITEA_AUTH_ADMIN_GROUP", "gitea-admin"),
+            "GITEA_AUTH_USER_SEARCH_BASE": auth.get("GITEA_AUTH_USER_SEARCH_BASE", ""),
+            "GITEA_AUTH_NESTED_GROUPS": auth.get("GITEA_AUTH_NESTED_GROUPS", "false"),
+        },
+    )
+    agent.write_envfile(
+        "gitea-sso.env",
+        {
+            "GITEA_SSO_DOMAIN": sso.get("GITEA_SSO_DOMAIN", ""),
+            "GITEA_SSO_ADMIN_GROUP": sso.get("GITEA_SSO_ADMIN_GROUP", ""),
+            "GITEA_SSO_APPLIED": sso.get("GITEA_SSO_APPLIED", ""),
+        },
+    )
+    for name in ("gitea-auth.env", "gitea-sso.env"):
+        os.chmod(name, 0o600)
+    if mode == "ad":
+        gitea = read("gitea.env")
+        gitea.update({
+            "GITEA__cron_0X2E_sync_external_users__ENABLED": "true",
+            "GITEA__cron_0X2E_sync_external_users__RUN_AT_START": "true",
+            "GITEA__cron_0X2E_sync_external_users__SCHEDULE": "@every 5m",
+            "GITEA__cron_0X2E_sync_external_users__UPDATE_EXISTING": "true",
+        })
+        agent.write_envfile("gitea.env", gitea)
+    print(f"Gitea mode of the previous version converted to {mode}")
+
+# Files of removed features (SSH audit wrapper, central MFA removal, old setup file).
+state = Path(".")
+config = Path("..")
+for name in ("gitea-setup.env",):
+    (state / name).unlink(missing_ok=True)
+shutil.rmtree(state / "ssh-audit", ignore_errors=True)
+for rel in (
+    "systemd/user/gitea-ssh-audit.service",
+    "bin/gitea_ssh_audit.py",
+    "bin/gitea-sshd-run",
+    "bin/gitea_central_removal.py",
+    "bin/gitea-remove-central",
+    "update-module.d/10remove-central",
+):
+    (config / rel).unlink(missing_ok=True)

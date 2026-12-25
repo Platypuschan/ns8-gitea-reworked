@@ -8,7 +8,7 @@
 """Write the Gitea mailer overrides for the next container start.
 
 Gitea's image persists GITEA__mailer__* variables into app.ini, which lives in
-the backed-up data volume. In managed mode this script therefore always writes
+the backed-up data volume. In the managed modes this script therefore always writes
 the complete mailer state: either the NS8 smarthost values, when the user
 enabled that option and the node provides a smarthost, or a disabled mailer
 with blank connection settings. Manual mode leaves the mailer to Gitea.
@@ -20,7 +20,7 @@ import sys
 import agent
 
 
-SETUP_ENV_FILE = "gitea-setup.env"
+SETUP_ENV_FILE = "gitea-mode.env"
 ENV_FILE = "smarthost.env"
 PROTOCOLS = {
     "none": "smtp",
@@ -82,7 +82,7 @@ def smarthost_config(setup):
 
 
 setup = read_setup()
-if setup.get("GITEA_SETUP_MODE", "").strip().lower() != "managed":
+if setup.get("GITEA_MODE", "").strip().lower() not in {"sso", "ad", "local"}:
     # Manual and pending instances: Gitea's installer and administrator own
     # the mailer settings in app.ini.
     config = {}

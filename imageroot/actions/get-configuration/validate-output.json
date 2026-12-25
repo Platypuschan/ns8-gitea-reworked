@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Get gitea settings",
-  "$id": "http://nethserver.org/json-schema/task/input/gitea/get-configuration",
+  "$id": "http://nethserver.org/json-schema/task/output/gitea/get-configuration",
   "description": "Get gitea settings",
   "examples": [
     {
@@ -9,17 +9,14 @@
       "http2https": true,
       "lets_encrypt": true,
       "ssh_port": 20001,
-      "setup_mode": "managed",
+      "mode": "ad",
       "mailer_from": "",
-      "smarthost_mail": true,
+      "smarthost_mail": false,
       "smarthost_available": true,
-      "sso_auto_registration": false,
-      "sso_enabled": false,
-      "sso_idp_module": "",
-      "sso_domain": "",
+      "domain": "ad.domain.org",
       "sso_admin_group": "",
-      "ad_enabled": true,
-      "ad_domain": "ad.domain.org",
+      "sso_auto_registration": false,
+      "idp_module": "",
       "ad_user_group": "gitea-user",
       "ad_admin_group": "gitea-admin",
       "ad_user_search_base": "CN=Users,DC=ad,DC=domain,DC=org",
@@ -32,93 +29,79 @@
     "http2https",
     "lets_encrypt",
     "ssh_port",
-    "setup_mode",
+    "mode",
     "mailer_from",
     "smarthost_mail",
     "smarthost_available",
-    "sso_auto_registration",
-    "sso_enabled",
-    "sso_idp_module",
-    "sso_domain",
+    "domain",
     "sso_admin_group",
-    "ad_enabled",
-    "ad_domain",
+    "sso_auto_registration",
+    "idp_module",
     "ad_user_group",
     "ad_admin_group",
     "ad_user_search_base",
     "ad_nested_groups"
   ],
+  "additionalProperties": false,
   "properties": {
     "host": {
       "type": "string",
-      "description": "Host name for the application, like 'gitea.domain.org'",
       "format": "idn-hostname"
     },
     "lets_encrypt": {
-      "type": "boolean",
-      "title": "Let's Encrypt certificate",
-      "description": "Request a valid Let's Encrypt certificate."
+      "type": "boolean"
     },
     "http2https": {
-      "type": "boolean",
-      "title": "HTTP to HTTPS redirection",
-      "description": "Redirect all the HTTP requests to HTTPS"
+      "type": "boolean"
     },
     "ssh_port": {
       "type": "integer",
-      "title": "Git SSH TCP port",
-      "description": "Externally allocated NS8 TCP port forwarded to Gitea SSH.",
       "minimum": 0,
       "maximum": 65535
     },
-    "setup_mode": {
+    "mode": {
       "type": "string",
-      "title": "Initial setup mode",
-      "enum": ["pending", "manual", "managed"]
+      "enum": [
+        "pending",
+        "sso",
+        "ad",
+        "local",
+        "manual"
+      ]
     },
     "mailer_from": {
-      "type": "string",
-      "title": "Gitea mail sender address"
+      "type": "string"
     },
     "smarthost_mail": {
-      "type": "boolean",
-      "title": "Gitea mail is sent through the NS8 smarthost"
-    },
-    "sso_admin_group": {"type": "string", "title": "LDAP group of Gitea administrators for SSO"},
-    "sso_enabled": {"type": "boolean", "title": "SSO through an NS8 IdP module is enabled"},
-    "sso_idp_module": {"type": "string", "title": "IdP module instance"},
-    "sso_domain": {"type": "string", "title": "User domain of the IdP realm"},
-    "sso_auto_registration": {
-      "type": "boolean",
-      "title": "Accounts are created automatically on the first external OIDC login"
+      "type": "boolean"
     },
     "smarthost_available": {
-      "type": "boolean",
-      "title": "The node provides an enabled NS8 smarthost"
+      "type": "boolean"
     },
-    "ad_enabled": {
-      "type": "boolean",
-      "title": "Active Directory authentication enabled"
+    "domain": {
+      "type": "string"
     },
-    "ad_domain": {
+    "sso_admin_group": {
+      "type": "string"
+    },
+    "sso_auto_registration": {
+      "type": "boolean"
+    },
+    "idp_module": {
       "type": "string",
-      "title": "NS8 Active Directory domain"
+      "description": "The OIDC provider module found in the cluster (sso mode), empty if there is none or not exactly one."
     },
     "ad_user_group": {
-      "type": "string",
-      "title": "Allowed AD group"
+      "type": "string"
     },
     "ad_admin_group": {
-      "type": "string",
-      "title": "Gitea administrators AD group"
+      "type": "string"
     },
     "ad_user_search_base": {
-      "type": "string",
-      "title": "AD user search base"
+      "type": "string"
     },
     "ad_nested_groups": {
-      "type": "boolean",
-      "title": "Accept nested AD group membership"
+      "type": "boolean"
     }
   }
 }

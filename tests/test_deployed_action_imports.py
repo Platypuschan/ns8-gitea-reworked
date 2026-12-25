@@ -74,7 +74,7 @@ class DeployedActionImportTests(unittest.TestCase):
                                 SSH_TCP_PORT='2222', TRAEFIK_HOST='gitea.test')
 
     def setup_mode(self, mode):
-        self.write_env('gitea-setup.env', {'GITEA_SETUP_MODE': mode})
+        self.write_env('gitea-mode.env', {'GITEA_MODE': mode})
 
     def write_env(self, path, values):
         (self.state / path).write_text(json.dumps(values))
@@ -104,30 +104,28 @@ class DeployedActionImportTests(unittest.TestCase):
                                 PYTHONPATH=str(self.pypkg))
         self.setup_mode('pending')
         result = self.execute(str(self.install / 'actions/configure-module/10configure_environment_vars'),
-                              {'host': 'gitea.test', 'setup_mode': 'managed'})
+                              {'host': 'gitea.test', 'mode': 'local'})
         self.assertEqual(result.returncode, 0, result.stderr)
         result = self.execute(str(self.install / 'actions/get-configuration/20read'))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn('central_auth', json.loads(result.stdout))
+        self.assertEqual(json.loads(result.stdout)['mode'], 'local')
 
     def test_configure_from_deployed_action_path(self):
-        for mode in ('managed', 'manual'):
-            with self.subTest(setup_mode=mode):
+        for mode in ('local', 'manual'):
+            with self.subTest(mode=mode):
                 self.setup_mode('pending')
                 result = self.execute('.config/actions/configure-module/10configure_environment_vars',
-                                      {'host': 'gitea.test', 'setup_mode': mode})
+                                      {'host': 'gitea.test', 'mode': mode})
                 self.assertEqual(result.returncode, 0, result.stderr)
-                stored = json.loads((self.state / 'gitea-setup.env').read_text())
-                self.assertEqual(stored['GITEA_SETUP_MODE'], mode)
-                self.assertNotIn('GITEA_CENTRAL_AUTH', stored)
+                stored = json.loads((self.state / 'gitea-mode.env').read_text())
+                self.assertEqual(stored['GITEA_MODE'], mode)
 
     def test_get_configuration_from_deployed_action_path(self):
-        for mode in ('managed', 'manual'):
-            with self.subTest(setup_mode=mode):
+        for mode in ('local', 'manual'):
+            with self.subTest(mode=mode):
                 self.setup_mode(mode)
                 result = self.execute('.config/actions/get-configuration/20read')
                 self.assertEqual(result.returncode, 0, result.stderr)
                 configuration = json.loads(result.stdout)
                 self.assertEqual(configuration['host'], 'gitea.test')
-                self.assertEqual(configuration['setup_mode'], mode)
-                self.assertNotIn('central_auth_status', configuration)
+                self.assertEqual(configuration['mode'], mode)

@@ -62,174 +62,165 @@
               }}</template>
             </cv-toggle>
             <div class="setup-settings">
-              <h3>{{ $t("settings.setup_title") }}</h3>
+              <h3>{{ $t("settings.mode_title") }}</h3>
               <p class="section-description">
-                {{ $t("settings.setup_description") }}
+                {{ $t("settings.mode_description") }}
               </p>
-              <template v-if="setupModeState === 'pending'">
+              <template v-if="modeState === 'pending'">
                 <label class="bx--label">
-                  {{ $t("settings.setup_choice") }}
+                  {{ $t("settings.mode_choice") }}
                 </label>
                 <cv-radio-group vertical>
-                  <cv-radio-button
-                    v-model="setupMode"
-                    value="managed"
-                    :label="$t('settings.setup_managed')"
-                    :disabled="
-                      loading.getConfiguration || loading.configureModule
-                    "
-                    ref="setup_mode"
-                  ></cv-radio-button>
-                  <p class="setup-help">
-                    {{ $t("settings.setup_managed_help") }}
-                  </p>
-                  <cv-radio-button
-                    v-model="setupMode"
-                    value="manual"
-                    :label="$t('settings.setup_manual')"
-                    :disabled="
-                      loading.getConfiguration || loading.configureModule
-                    "
-                  ></cv-radio-button>
-                  <p class="setup-help">
-                    {{ $t("settings.setup_manual_help") }}
-                  </p>
+                  <template v-for="m in modes">
+                    <cv-radio-button
+                      :key="m"
+                      v-model="mode"
+                      :value="m"
+                      :label="$t(`settings.mode_${m}`)"
+                      :disabled="loading.getConfiguration || loading.configureModule"
+                      :ref="m === 'sso' ? 'mode' : undefined"
+                    ></cv-radio-button>
+                    <p :key="m + '-help'" class="setup-help">
+                      {{ $t(`settings.mode_${m}_help`) }}
+                    </p>
+                  </template>
                 </cv-radio-group>
-                <p v-if="error.setup_mode" class="setup-error">
-                  {{ $t(error.setup_mode) }}
+                <p v-if="error.mode" class="setup-error">
+                  {{ $t(error.mode) }}
                 </p>
               </template>
               <template v-else>
                 <p>
-                  <strong>{{ $t(`settings.setup_${setupMode}`) }}</strong>
+                  <strong>{{ $t(`settings.mode_${mode}`) }}</strong>
                 </p>
                 <p class="setup-help setup-help-locked">
-                  {{ $t(`settings.setup_${setupMode}_help`) }}
+                  {{ $t(`settings.mode_${mode}_help`) }}
                 </p>
                 <p class="field-help setup-locked">
-                  {{ $t("settings.setup_mode_locked") }}
+                  {{ $t("settings.mode_locked") }}
                 </p>
               </template>
               <NsInlineNotification
-                v-if="setupMode === 'manual'"
+                v-if="mode === 'manual'"
                 kind="warning"
-                :title="$t('settings.setup_manual_warning_title')"
-                :description="$t('settings.setup_manual_warning')"
+                :title="$t('settings.mode_manual_warning_title')"
+                :description="$t('settings.mode_manual_warning')"
                 :showCloseButton="false"
               />
             </div>
-            <div v-if="setupMode === 'managed'" class="ad-settings">
-              <h3>{{ $t("settings.ad_title") }}</h3>
+            <div v-if="mode === 'sso' || mode === 'ad'" class="directory-settings">
+              <h3>
+                {{ $t(mode === "sso" ? "settings.sso_title" : "settings.ad_title") }}
+              </h3>
               <p class="section-description">
-                {{ $t("settings.ad_description") }}
+                {{
+                  $t(mode === "sso" ? "settings.sso_description" : "settings.ad_description")
+                }}
               </p>
-              <cv-toggle
-                value="adAuthentication"
-                :label="$t('settings.ad_enabled')"
-                v-model="isAdEnabled"
-                :disabled="loading.getConfiguration || loading.configureModule"
+              <NsInlineNotification
+                v-if="error.listUserDomains"
+                kind="error"
+                :title="$t('action.list-user-domains')"
+                :description="error.listUserDomains"
+                :showCloseButton="false"
                 class="mg-bottom"
+              />
+              <NsComboBox
+                v-model="domain"
+                :options="mode === 'ad' ? adDomains : allDomains"
+                auto-highlight
+                :title="$t('settings.domain')"
+                :label="$t('settings.domain_placeholder')"
+                :invalid-message="$t(error.domain)"
+                :disabled="
+                  loading.getConfiguration ||
+                  loading.configureModule ||
+                  loading.listUserDomains ||
+                  modeState !== 'pending'
+                "
+                class="mg-bottom"
+                ref="domain"
               >
-                <template slot="text-left">{{
-                  $t("settings.disabled")
-                }}</template>
-                <template slot="text-right">{{
-                  $t("settings.enabled")
-                }}</template>
-              </cv-toggle>
-              <template v-if="isAdEnabled">
-                <NsInlineNotification
-                  v-if="error.listUserDomains"
-                  kind="error"
-                  :title="$t('action.list-user-domains')"
-                  :description="error.listUserDomains"
-                  :showCloseButton="false"
-                  class="mg-bottom"
-                />
-                <NsComboBox
-                  v-model="adDomain"
-                  :options="adDomains"
-                  auto-highlight
-                  :title="$t('settings.ad_domain')"
-                  :label="$t('settings.ad_domain_placeholder')"
-                  :invalid-message="$t(error.ad_domain)"
-                  :disabled="
-                    loading.getConfiguration ||
-                    loading.configureModule ||
-                    loading.listUserDomains
-                  "
-                  class="mg-bottom"
-                  ref="ad_domain"
-                >
-                </NsComboBox>
+              </NsComboBox>
+              <p class="field-help">{{ $t("settings.domain_locked_help") }}</p>
+              <template v-if="mode === 'ad'">
                 <cv-text-input
                   :label="$t('settings.ad_user_group')"
                   placeholder="gitea-user"
                   v-model.trim="adUserGroup"
                   class="mg-bottom"
                   :invalid-message="$t(error.ad_user_group)"
-                  :disabled="
-                    loading.getConfiguration || loading.configureModule
-                  "
+                  :disabled="loading.getConfiguration || loading.configureModule"
                   ref="ad_user_group"
                 >
                 </cv-text-input>
-                <p class="field-help">
-                  {{ $t("settings.ad_user_group_help") }}
-                </p>
+                <p class="field-help">{{ $t("settings.ad_user_group_help") }}</p>
                 <cv-text-input
                   :label="$t('settings.ad_admin_group')"
                   placeholder="gitea-admin"
                   v-model.trim="adAdminGroup"
                   class="mg-bottom"
                   :invalid-message="$t(error.ad_admin_group)"
-                  :disabled="
-                    loading.getConfiguration || loading.configureModule
-                  "
+                  :disabled="loading.getConfiguration || loading.configureModule"
                   ref="ad_admin_group"
                 >
                 </cv-text-input>
-                <p class="field-help">
-                  {{ $t("settings.ad_admin_group_help") }}
-                </p>
+                <p class="field-help">{{ $t("settings.ad_admin_group_help") }}</p>
                 <cv-text-input
                   :label="$t('settings.ad_user_search_base')"
                   :placeholder="$t('settings.ad_user_search_base_placeholder')"
                   v-model.trim="adUserSearchBase"
                   class="mg-bottom"
                   :invalid-message="$t(error.ad_user_search_base)"
-                  :disabled="
-                    loading.getConfiguration || loading.configureModule
-                  "
+                  :disabled="loading.getConfiguration || loading.configureModule"
                   ref="ad_user_search_base"
                 >
                 </cv-text-input>
-                <p class="field-help">
-                  {{ $t("settings.ad_user_search_base_help") }}
-                </p>
+                <p class="field-help">{{ $t("settings.ad_user_search_base_help") }}</p>
                 <cv-toggle
                   value="adNestedGroups"
                   :label="$t('settings.ad_nested_groups')"
                   v-model="adNestedGroups"
-                  :disabled="
-                    loading.getConfiguration || loading.configureModule
-                  "
+                  :disabled="loading.getConfiguration || loading.configureModule"
                   class="mg-bottom"
                 >
-                  <template slot="text-left">{{
-                    $t("settings.disabled")
-                  }}</template>
-                  <template slot="text-right">{{
-                    $t("settings.enabled")
-                  }}</template>
+                  <template slot="text-left">{{ $t("settings.disabled") }}</template>
+                  <template slot="text-right">{{ $t("settings.enabled") }}</template>
                 </cv-toggle>
-                <p class="field-help">
-                  {{ $t("settings.ad_nested_groups_help") }}
+                <p class="field-help">{{ $t("settings.ad_nested_groups_help") }}</p>
+              </template>
+              <template v-else>
+                <p v-if="modeState === 'sso'" class="field-help">
+                  {{
+                    idpModule
+                      ? $t("settings.sso_idp_found", { module: idpModule })
+                      : $t("settings.sso_idp_missing")
+                  }}
                 </p>
+                <cv-text-input
+                  :label="$t('settings.sso_admin_group')"
+                  placeholder="gitea-admin"
+                  v-model.trim="ssoAdminGroup"
+                  class="mg-bottom"
+                  :disabled="loading.getConfiguration || loading.configureModule"
+                >
+                </cv-text-input>
+                <p class="field-help">{{ $t("settings.sso_admin_group_help") }}</p>
+                <p class="field-help">{{ $t("settings.sso_group_help") }}</p>
+                <cv-toggle
+                  value="ssoAutoRegistration"
+                  :label="$t('settings.sso_auto_registration')"
+                  v-model="isSsoAutoRegistrationEnabled"
+                  :disabled="loading.getConfiguration || loading.configureModule"
+                  class="mg-bottom"
+                >
+                  <template slot="text-left">{{ $t("settings.disabled") }}</template>
+                  <template slot="text-right">{{ $t("settings.enabled") }}</template>
+                </cv-toggle>
               </template>
             </div>
             <cv-accordion
-              v-if="setupModeState === 'managed'"
+              v-if="modeState !== 'pending' && isManagedMode"
               class="maxwidth recovery-settings mg-bottom"
               @change="recoveryAccordionChanged"
             >
@@ -329,7 +320,7 @@
                 </template>
               </cv-accordion-item>
             </cv-accordion>
-            <div v-if="setupMode === 'managed'" class="mail-settings">
+            <div v-if="isManagedMode" class="mail-settings">
               <h3>{{ $t("settings.mail_title") }}</h3>
               <p class="section-description">
                 {{ $t("settings.mail_description") }}
@@ -373,97 +364,9 @@
                 </p>
               </template>
             </div>
-            <p v-else-if="setupMode === 'manual'" class="field-help">
+            <p v-else-if="mode === 'manual'" class="field-help">
               {{ $t("settings.mail_manual_help") }}
             </p>
-            <div v-if="setupMode === 'managed'" class="sso-settings">
-              <h3>{{ $t("settings.sso_title") }}</h3>
-              <p class="section-description">
-                {{ $t("settings.sso_description") }}
-              </p>
-              <cv-toggle
-                value="ssoEnabled"
-                :label="$t('settings.sso_enabled')"
-                v-model="isSsoEnabled"
-                :disabled="loading.getConfiguration || loading.configureModule"
-                class="mg-bottom"
-              >
-                <template slot="text-left">{{
-                  $t("settings.disabled")
-                }}</template>
-                <template slot="text-right">{{
-                  $t("settings.enabled")
-                }}</template>
-              </cv-toggle>
-              <template v-if="isSsoEnabled">
-                <NsInlineNotification
-                  v-if="error.listIdpModules"
-                  kind="error"
-                  :title="$t('action.list-installed-modules')"
-                  :description="error.listIdpModules"
-                  :showCloseButton="false"
-                  class="mg-bottom"
-                />
-                <NsComboBox
-                  v-model="ssoIdpModule"
-                  :options="idpModules"
-                  auto-highlight
-                  :title="$t('settings.sso_idp_module')"
-                  :label="$t('settings.sso_idp_module_placeholder')"
-                  :invalid-message="$t(error.sso_idp_module)"
-                  :disabled="
-                    loading.getConfiguration ||
-                    loading.configureModule ||
-                    loading.listIdpModules
-                  "
-                  class="mg-bottom"
-                  ref="sso_idp_module"
-                >
-                </NsComboBox>
-                <NsComboBox
-                  v-model="ssoDomain"
-                  :options="allDomains"
-                  auto-highlight
-                  :title="$t('settings.sso_domain')"
-                  :label="$t('settings.ad_domain_placeholder')"
-                  :invalid-message="$t(error.sso_domain)"
-                  :disabled="
-                    loading.getConfiguration ||
-                    loading.configureModule ||
-                    loading.listUserDomains
-                  "
-                  class="mg-bottom"
-                  ref="sso_domain"
-                >
-                </NsComboBox>
-                <cv-text-input
-                  :label="$t('settings.sso_admin_group')"
-                  placeholder="gitea-admin"
-                  v-model.trim="ssoAdminGroup"
-                  class="mg-bottom"
-                  :disabled="
-                    loading.getConfiguration || loading.configureModule
-                  "
-                >
-                </cv-text-input>
-                <p class="field-help">{{ $t("settings.sso_admin_group_help") }}</p>
-                <p class="field-help">{{ $t("settings.sso_group_help") }}</p>
-              </template>
-              <cv-toggle
-                value="ssoAutoRegistration"
-                :label="$t('settings.sso_auto_registration')"
-                v-model="isSsoAutoRegistrationEnabled"
-                :disabled="loading.getConfiguration || loading.configureModule"
-                class="mg-bottom"
-              >
-                <template slot="text-left">{{
-                  $t("settings.disabled")
-                }}</template>
-                <template slot="text-right">{{
-                  $t("settings.enabled")
-                }}</template>
-              </cv-toggle>
-            </div>
             <!-- advanced options -->
             <cv-accordion class="maxwidth mg-bottom">
               <cv-accordion-item>
@@ -573,20 +476,17 @@ export default {
       mailerFrom: "",
       isSmarthostMailEnabled: false,
       isSsoAutoRegistrationEnabled: false,
-      isSsoEnabled: false,
-      ssoIdpModule: "",
-      ssoDomain: "",
       ssoAdminGroup: "",
-      idpModules: [],
+      idpModule: "",
       allDomains: [],
       isSmarthostAvailable: false,
       sshPort: 0,
-      setupMode: "",
-      setupModeState: "pending",
+      modes: ["sso", "ad", "local", "manual"],
+      mode: "",
+      modeState: "pending",
       isLetsEncryptEnabled: false,
       isHttpToHttpsEnabled: true,
-      isAdEnabled: false,
-      adDomain: "",
+      domain: "",
       adDomains: [],
       adUserGroup: "gitea-user",
       adAdminGroup: "gitea-admin",
@@ -604,7 +504,6 @@ export default {
         getConfiguration: false,
         configureModule: false,
         listUserDomains: false,
-        listIdpModules: false,
         getRecoveryCredentials: false,
         resetRecoveryPassword: false,
       },
@@ -613,12 +512,11 @@ export default {
         configureModule: "",
         host: "",
         mailer_from: "",
-        setup_mode: "",
+        mode: "",
         lets_encrypt: "",
         http2https: "",
         listUserDomains: "",
-        listIdpModules: "",
-        ad_domain: "",
+        domain: "",
         ad_user_group: "",
         ad_admin_group: "",
         ad_user_search_base: "",
@@ -629,6 +527,9 @@ export default {
   },
   computed: {
     ...mapState(["instanceName", "core", "appName"]),
+    isManagedMode() {
+      return ["sso", "ad", "local"].includes(this.mode);
+    },
   },
   created() {
     this.getConfiguration();
@@ -696,27 +597,26 @@ export default {
       this.mailerFrom = config.mailer_from;
       this.isSmarthostMailEnabled = config.smarthost_mail;
       this.isSsoAutoRegistrationEnabled = config.sso_auto_registration;
-      this.isSsoEnabled = config.sso_enabled;
-      this.ssoIdpModule = config.sso_idp_module;
-      this.ssoDomain = config.sso_domain;
       this.ssoAdminGroup = config.sso_admin_group;
+      this.idpModule = config.idp_module;
       this.isSmarthostAvailable = config.smarthost_available;
       this.sshPort = config.ssh_port;
-      this.setupModeState = config.setup_mode;
-      this.setupMode = config.setup_mode === "pending" ? "" : config.setup_mode;
+      this.modeState = config.mode;
+      this.mode = config.mode === "pending" ? "" : config.mode;
       this.isLetsEncryptEnabled = config.lets_encrypt;
       this.isHttpToHttpsEnabled = config.http2https;
-      this.isAdEnabled = config.ad_enabled;
-      this.adDomain = config.ad_domain;
+      this.domain = config.domain;
       this.adUserGroup = config.ad_user_group;
       this.adAdminGroup = config.ad_admin_group;
       this.adUserSearchBase = config.ad_user_search_base;
       this.adNestedGroups = config.ad_nested_groups;
 
       this.loading.getConfiguration = false;
-      if (config.setup_mode !== "manual" && !this.adDomains.length) {
+      if (
+        ["pending", "sso", "ad"].includes(config.mode) &&
+        !this.allDomains.length
+      ) {
         this.listUserDomains();
-        this.listIdpModules();
       }
       this.focusElement("host");
     },
@@ -732,15 +632,15 @@ export default {
         }
         isValidationOk = false;
       }
-      if (!this.setupMode) {
-        this.error.setup_mode = "common.required";
+      if (!this.mode) {
+        this.error.mode = "common.required";
         if (isValidationOk) {
-          this.focusElement("setup_mode");
+          this.focusElement("mode");
         }
         isValidationOk = false;
       }
       if (
-        this.setupMode === "managed" &&
+        this.isManagedMode &&
         this.isSmarthostMailEnabled &&
         this.mailerFrom &&
         (this.mailerFrom.length > 254 ||
@@ -754,29 +654,15 @@ export default {
         }
         isValidationOk = false;
       }
-      const validateSso = this.setupMode === "managed" && this.isSsoEnabled;
-      if (validateSso && !this.ssoIdpModule) {
-        this.error.sso_idp_module = "common.required";
+      const needsDomain = this.mode === "sso" || this.mode === "ad";
+      if (needsDomain && !this.domain) {
+        this.error.domain = "common.required";
         if (isValidationOk) {
-          this.focusElement("sso_idp_module");
+          this.focusElement("domain");
         }
         isValidationOk = false;
       }
-      if (validateSso && !this.ssoDomain) {
-        this.error.sso_domain = "common.required";
-        if (isValidationOk) {
-          this.focusElement("sso_domain");
-        }
-        isValidationOk = false;
-      }
-      const validateAd = this.setupMode === "managed" && this.isAdEnabled;
-      if (validateAd && !this.adDomain) {
-        this.error.ad_domain = "common.required";
-        if (isValidationOk) {
-          this.focusElement("ad_domain");
-        }
-        isValidationOk = false;
-      }
+      const validateAd = this.mode === "ad";
       if (validateAd && !this.adUserGroup) {
         this.error.ad_user_group = "common.required";
         if (isValidationOk) {
@@ -851,27 +737,7 @@ export default {
       const res = await to(
         this.createModuleTaskForApp(this.instanceName, {
           action: taskAction,
-          data: {
-            host: this.host,
-            lets_encrypt: this.isLetsEncryptEnabled,
-            http2https: this.isHttpToHttpsEnabled,
-            setup_mode: this.setupMode,
-            mailer_from: this.mailerFrom,
-            smarthost_mail:
-              this.setupMode === "managed" && this.isSmarthostMailEnabled,
-            sso_enabled: this.setupMode === "managed" && this.isSsoEnabled,
-            sso_idp_module: this.ssoIdpModule,
-            sso_domain: this.ssoDomain,
-            sso_admin_group: this.ssoAdminGroup,
-            sso_auto_registration:
-              this.setupMode === "managed" && this.isSsoAutoRegistrationEnabled,
-            ad_enabled: this.setupMode === "managed" && this.isAdEnabled,
-            ad_domain: this.adDomain,
-            ad_user_group: this.adUserGroup,
-            ad_admin_group: this.adAdminGroup,
-            ad_user_search_base: this.adUserSearchBase,
-            ad_nested_groups: this.adNestedGroups,
-          },
+          data: this.configurePayload(),
           extra: {
             title: this.$t("settings.instance_configuration", {
               instance: this.instanceName,
@@ -889,6 +755,34 @@ export default {
         this.loading.configureModule = false;
         return;
       }
+    },
+    configurePayload() {
+      const data = {
+        host: this.host,
+        lets_encrypt: this.isLetsEncryptEnabled,
+        http2https: this.isHttpToHttpsEnabled,
+      };
+      if (this.modeState === "pending") {
+        data.mode = this.mode;
+      }
+      if (this.isManagedMode) {
+        data.smarthost_mail = this.isSmarthostMailEnabled;
+        data.mailer_from = this.mailerFrom;
+      }
+      if (this.mode === "sso" || this.mode === "ad") {
+        data.domain = this.domain;
+      }
+      if (this.mode === "sso") {
+        data.sso_admin_group = this.ssoAdminGroup;
+        data.sso_auto_registration = this.isSsoAutoRegistrationEnabled;
+      }
+      if (this.mode === "ad") {
+        data.ad_user_group = this.adUserGroup;
+        data.ad_admin_group = this.adAdminGroup;
+        data.ad_user_search_base = this.adUserSearchBase;
+        data.ad_nested_groups = this.adNestedGroups;
+      }
+      return data;
     },
     configureModuleAborted(taskResult, taskContext) {
       console.error(`${taskContext.action} aborted`, taskResult);
@@ -937,56 +831,6 @@ export default {
       console.error(`${taskContext.action} aborted`, taskResult);
       this.error.listUserDomains = this.$t("error.generic_error");
       this.loading.listUserDomains = false;
-    },
-    async listIdpModules() {
-      this.loading.listIdpModules = true;
-      this.error.listIdpModules = "";
-      const taskAction = "list-installed-modules";
-      const eventId = this.getUuid();
-
-      this.core.$root.$once(
-        `${taskAction}-aborted-${eventId}`,
-        this.listIdpModulesAborted
-      );
-      this.core.$root.$once(
-        `${taskAction}-completed-${eventId}`,
-        this.listIdpModulesCompleted
-      );
-
-      const res = await to(
-        this.createClusterTaskForApp({
-          action: taskAction,
-          extra: {
-            title: this.$t("action." + taskAction),
-            isNotificationHidden: true,
-            eventId,
-          },
-        })
-      );
-      const err = res[0];
-      if (err) {
-        console.error(`error creating task ${taskAction}`, err);
-        this.error.listIdpModules = this.getErrorMessage(err);
-        this.loading.listIdpModules = false;
-      }
-    },
-    listIdpModulesAborted(taskResult, taskContext) {
-      console.error(`${taskContext.action} aborted`, taskResult);
-      this.error.listIdpModules = this.$t("error.generic_error");
-      this.loading.listIdpModules = false;
-    },
-    listIdpModulesCompleted(taskContext, taskResult) {
-      const output = taskResult.output || {};
-      // The image name is the registry path without the tag.
-      this.idpModules = Object.keys(output)
-        .filter((image) => /(^|\/)idp-reworked$/.test(image))
-        .flatMap((image) => output[image])
-        .map((module) => ({
-          name: module.id,
-          label: module.ui_name ? `${module.ui_name} (${module.id})` : module.id,
-          value: module.id,
-        }));
-      this.loading.listIdpModules = false;
     },
     listUserDomainsCompleted(taskContext, taskResult) {
       this.allDomains = taskResult.output.domains.map((domain) => ({

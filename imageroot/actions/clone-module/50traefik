@@ -8,8 +8,10 @@
 import agent
 import os
 
+# A clone never asks for a Let's Encrypt certificate: its host name is
+# changed and its DNS record created afterwards.
 configure_retval = agent.tasks.run(agent_id=os.environ['AGENT_ID'], action='configure-module', data={
-    "lets_encrypt": os.environ["TRAEFIK_LETS_ENCRYPT"] == "True",
+    "lets_encrypt": False,
     "host": os.environ["TRAEFIK_HOST"],
     "http2https": os.environ["TRAEFIK_HTTP2HTTPS"] == "True",
 })

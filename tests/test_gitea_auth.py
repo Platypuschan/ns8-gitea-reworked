@@ -1,4 +1,5 @@
 import contextlib
+import io
 import json
 import importlib.util
 import os
@@ -65,17 +66,18 @@ class FilterTests(unittest.TestCase):
                 "bind_password": "secret",
             }
         )
-        self.assertEqual(arguments[arguments.index("--host") + 1], "10.0.2.2")
+        self.assertEqual(arguments[arguments.index("--host") + 1], "cluster-localnode")
         self.assertIn("--synchronize-users", arguments)
         self.assertIn("--allow-deactivate-all=false", arguments)
         self.assertNotIn("--allow-deactivate-all", arguments)
 
 
 class ParsingTests(unittest.TestCase):
-    def test_legacy_configuration_does_not_claim_a_source(self):
+    def test_default_configuration_has_the_default_groups_and_no_domain(self):
         config = gitea_auth.config_from_environment({})
-        self.assertFalse(config.enabled)
-        self.assertFalse(config.managed)
+        self.assertEqual(config.domain, "")
+        self.assertEqual((config.user_group, config.admin_group), ("gitea-user", "gitea-admin"))
+        self.assertFalse(config.nested_groups)
 
     def test_auth_source_table(self):
         output = (
@@ -112,19 +114,6 @@ class ParsingTests(unittest.TestCase):
             gitea_auth.ReconcileError, "unmanaged LDAP authentication source"
         ):
             gitea_auth.managed_source(sources, allow_other_ldap=False)
-
-    def test_disable_does_not_touch_incompatible_name_collision(self):
-        sources = [
-            {
-                "id": "5",
-                "name": "NS8 Active Directory",
-                "type": "OAuth2",
-                "enabled": "true",
-            }
-        ]
-        with mock.patch.object(gitea_auth, "run_gitea") as run:
-            gitea_auth.disable_managed_source(sources)
-        run.assert_not_called()
 
 
 class RecoveryAccountTests(unittest.TestCase):
@@ -209,7 +198,7 @@ class RecoveryAccountTests(unittest.TestCase):
         staged = mock.Mock()
         password = "new-recovery-password-with-enough-entropy"
         with (
-            mock.patch.object(gitea_auth, "read_setup_mode", return_value="managed"),
+            mock.patch.object(gitea_auth, "read_mode", return_value="local"),
             mock.patch.object(gitea_auth, "wait_for_gitea") as wait,
             mock.patch.object(gitea_auth, "ensure_recovery_admin") as ensure,
             mock.patch.object(
@@ -244,9 +233,9 @@ class RecoveryAccountTests(unittest.TestCase):
 
     def test_reset_is_rejected_outside_managed_mode(self):
         with (
-            mock.patch.object(gitea_auth, "read_setup_mode", return_value="manual"),
+            mock.patch.object(gitea_auth, "read_mode", return_value="manual"),
             mock.patch.object(gitea_auth, "wait_for_gitea") as wait,
-            self.assertRaisesRegex(gitea_auth.ReconcileError, "managed setup mode"),
+            self.assertRaisesRegex(gitea_auth.ReconcileError, "sso, ad and local"),
         ):
             gitea_auth.reset_recovery_password()
         wait.assert_not_called()
@@ -254,7 +243,7 @@ class RecoveryAccountTests(unittest.TestCase):
     def test_failed_reset_does_not_publish_the_new_password(self):
         staged = mock.Mock()
         with (
-            mock.patch.object(gitea_auth, "read_setup_mode", return_value="managed"),
+            mock.patch.object(gitea_auth, "read_mode", return_value="local"),
             mock.patch.object(gitea_auth, "wait_for_gitea"),
             mock.patch.object(gitea_auth, "ensure_recovery_admin"),
             mock.patch.object(
@@ -282,7 +271,7 @@ class RecoveryAccountTests(unittest.TestCase):
         staged = mock.Mock()
         password = "new-recovery-password-with-enough-entropy"
         with (
-            mock.patch.object(gitea_auth, "read_setup_mode", return_value="managed"),
+            mock.patch.object(gitea_auth, "read_mode", return_value="local"),
             mock.patch.object(gitea_auth, "wait_for_gitea"),
             mock.patch.object(gitea_auth, "ensure_recovery_admin"),
             mock.patch.object(gitea_auth, "generate_recovery_password", return_value=password),
@@ -347,56 +336,87 @@ class RecoveryAccountTests(unittest.TestCase):
         self.assertNotEqual(first, second)
 
 
-class SetupModeTests(unittest.TestCase):
+class ModeReconcileTests(unittest.TestCase):
+    def reconcile(self, mode, strict=False, **patches):
+        with (
+            mock.patch.object(gitea_auth, "read_mode", return_value=mode),
+            mock.patch.object(gitea_auth, "read_auth_config") as read_auth,
+            mock.patch.object(gitea_auth, "wait_for_gitea") as wait,
+            mock.patch.object(gitea_auth, "ensure_recovery_admin") as recovery,
+            mock.patch.object(gitea_auth, "reconcile_ad", **patches.get("ad", {})) as ad,
+            mock.patch.object(gitea_auth, "reconcile_sso", **patches.get("sso", {})) as sso,
+        ):
+            gitea_auth.reconcile(strict)
+        return types.SimpleNamespace(read_auth=read_auth, wait=wait, recovery=recovery, ad=ad, sso=sso)
+
     def test_manual_and_pending_modes_skip_all_managed_reconciliation(self):
         for mode in ("manual", "pending"):
-            with (
-                self.subTest(mode=mode),
-                mock.patch.object(
-                    gitea_auth, "read_setup_mode", return_value=mode
-                ),
-                mock.patch.object(gitea_auth, "read_auth_config") as read_auth,
-                mock.patch.object(gitea_auth, "wait_for_gitea") as wait,
-                mock.patch.object(gitea_auth, "ensure_recovery_admin") as recovery,
-            ):
-                gitea_auth.reconcile()
-                read_auth.assert_not_called()
-                wait.assert_not_called()
-                recovery.assert_not_called()
+            with self.subTest(mode=mode):
+                m = self.reconcile(mode)
+                m.read_auth.assert_not_called()
+                m.wait.assert_not_called()
+                m.recovery.assert_not_called()
+                m.ad.assert_not_called()
+                m.sso.assert_not_called()
 
-    def test_missing_domain_disables_stale_source_without_failing_restore(self):
-        config = gitea_auth.config_from_environment(
-            {
-                "GITEA_AUTH_ENABLED": "true",
-                "GITEA_AUTH_SOURCE_MANAGED": "true",
-                "GITEA_AUTH_DOMAIN": "ad.example.test",
-            }
-        )
-        sources = [{"id": "1", "name": gitea_auth.MANAGED_SOURCE_NAME,
-                    "type": "LDAP (via BindDN)", "enabled": "true"}]
+    def test_local_mode_manages_only_the_recovery_account(self):
+        m = self.reconcile("local")
+        m.recovery.assert_called_once_with()
+        m.ad.assert_not_called()
+        m.sso.assert_not_called()
+
+    def test_ad_mode_reconciles_only_the_directory_source(self):
+        m = self.reconcile("ad")
+        m.recovery.assert_called_once_with()
+        m.ad.assert_called_once()
+        m.sso.assert_not_called()
+
+    def test_sso_mode_reconciles_only_the_oidc_source(self):
+        m = self.reconcile("sso")
+        m.recovery.assert_called_once_with()
+        m.sso.assert_called_once_with()
+        m.ad.assert_not_called()
+
+    def test_failures_are_not_fatal_unless_strict(self):
+        error = gitea_auth.ReconcileError("IdP unavailable")
+        self.reconcile("sso", sso={"side_effect": error})
+        self.reconcile("ad", ad={"side_effect": error})
+        with self.assertRaises(gitea_auth.ReconcileError):
+            self.reconcile("sso", strict=True, sso={"side_effect": error})
+
+    def test_missing_domain_keeps_the_source_and_does_not_fail_a_restore(self):
+        config = gitea_auth.config_from_environment({"GITEA_AUTH_DOMAIN": "ad.example.test"})
         with (
-            mock.patch.object(gitea_auth, "read_setup_mode", return_value="managed"),
-            mock.patch.object(gitea_auth, "read_auth_config", return_value=config),
-            mock.patch.object(gitea_auth, "wait_for_gitea"),
-            mock.patch.object(gitea_auth, "ensure_recovery_admin") as recovery,
-            mock.patch.object(gitea_auth, "list_auth_sources", return_value=sources),
+            mock.patch.object(gitea_auth, "list_auth_sources", return_value=[]),
             mock.patch.object(
                 gitea_auth,
                 "resolve_ad_settings",
                 side_effect=gitea_auth.DomainUnavailableError("AD domain unavailable"),
             ),
             mock.patch.object(gitea_auth, "run_gitea") as run,
-            mock.patch.object(gitea_auth, "reconcile_sso"),
-            mock.patch.object(
-                gitea_auth, "authentication_lock", return_value=contextlib.nullcontext()
-            ),
+            contextlib.redirect_stderr(io.StringIO()),
         ):
-            self.assertEqual(gitea_auth.main([]), 0)
-        recovery.assert_called_once_with()
-        run.assert_called_once_with(
-            ["admin", "auth", "update-ldap", "--id", "1", "--not-active",
-             "--disable-synchronize-users"]
-        )
+            gitea_auth.reconcile_ad(config)
+        run.assert_not_called()
+
+    def test_main_returns_one_on_errors_and_zero_otherwise(self):
+        with mock.patch.object(
+            gitea_auth, "authentication_lock", return_value=contextlib.nullcontext()
+        ):
+            with mock.patch.object(gitea_auth, "reconcile") as reconcile:
+                self.assertEqual(gitea_auth.main(["--strict"]), 0)
+                reconcile.assert_called_once_with(True)
+            with mock.patch.object(
+                gitea_auth, "reconcile", side_effect=gitea_auth.ReconcileError("x")
+            ), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(gitea_auth.main([]), 1)
+
+    def test_mode_file_values_are_validated(self):
+        fake = types.ModuleType("agent")
+        fake.read_envfile = lambda path: {"GITEA_MODE": "managed"}
+        with mock.patch.dict(sys.modules, {"agent": fake}):
+            with self.assertRaisesRegex(gitea_auth.ReconcileError, "invalid"):
+                gitea_auth.read_mode()
 
 
 REGISTRATION = {
@@ -408,8 +428,6 @@ REGISTRATION = {
 
 class SsoRegistrationTests(unittest.TestCase):
     def test_registration_requires_an_access_group(self):
-        import types
-
         calls = []
         tasks = types.ModuleType("agent.tasks")
 
@@ -420,17 +438,18 @@ class SsoRegistrationTests(unittest.TestCase):
         tasks.run = run
         agent_module = types.ModuleType("agent")
         agent_module.tasks = tasks
-        config = gitea_auth.SsoConfig(True, "idp-reworked1", "ad.example.test", "")
+        config = gitea_auth.SsoConfig("ad.example.test", "")
         with mock.patch.dict(sys.modules, {"agent": agent_module, "agent.tasks": tasks}):
             self.assertEqual(
-                gitea_auth.register_sso_client(config, "git.example.test"), REGISTRATION
+                gitea_auth.register_sso_client(config, "git.example.test", "idp-reworked1"),
+                REGISTRATION,
             )
         data = calls[0]["data"]
         self.assertIs(data["access_required"], True)
         self.assertEqual(data["groups_claim"], [])
-        config = gitea_auth.SsoConfig(True, "idp-reworked1", "ad.example.test", "", "gitea-admin")
+        config = gitea_auth.SsoConfig("ad.example.test", "", "gitea-admin")
         with mock.patch.dict(sys.modules, {"agent": agent_module, "agent.tasks": tasks}):
-            gitea_auth.register_sso_client(config, "git.example.test")
+            gitea_auth.register_sso_client(config, "git.example.test", "idp-reworked1")
         self.assertEqual(calls[1]["data"]["groups_claim"], ["gitea-admin"])
         self.assertEqual(
             data["redirect_uris"],
@@ -439,12 +458,34 @@ class SsoRegistrationTests(unittest.TestCase):
         self.assertEqual(calls[0]["agent_id"], "module/idp-reworked1")
 
 
-class SsoReconcileTests(unittest.TestCase):
-    def reconcile(self, *, enabled=True, applied="", sources=None, run_side_effect=None, config=None):
-        config = config or gitea_auth.SsoConfig(
-            enabled=enabled, idp_module="idp-reworked1", domain="ad.example.test", applied=applied
+class IdpDiscoveryTests(unittest.TestCase):
+    def discover(self, providers):
+        fake = types.ModuleType("agent")
+        fake.redis_connect = lambda use_replica=False: object()
+        fake.list_service_providers = lambda rdb, service, transport: providers
+        with mock.patch.dict(sys.modules, {"agent": fake}):
+            return gitea_auth.discover_idp()
+
+    def test_the_single_provider_is_used(self):
+        self.assertEqual(self.discover([{"module_id": "idp-reworked1"}]), "idp-reworked1")
+        # Two records of one module are still one provider.
+        self.assertEqual(
+            self.discover([{"module_id": "idp-reworked1"}, {"module_id": "idp-reworked1"}]),
+            "idp-reworked1",
         )
+
+    def test_none_or_several_providers_are_an_error(self):
+        for providers in ([], [{"module_id": "a1"}, {"module_id": "b1"}]):
+            with self.subTest(providers=providers):
+                with self.assertRaisesRegex(gitea_auth.ReconcileError, "Exactly one"):
+                    self.discover(providers)
+
+
+class SsoReconcileTests(unittest.TestCase):
+    def reconcile(self, *, applied="", sources=None, run_side_effect=None, config=None):
+        config = config or gitea_auth.SsoConfig(domain="ad.example.test", applied=applied)
         patches = [
+            mock.patch.object(gitea_auth, "discover_idp", return_value="idp-reworked1"),
             mock.patch.object(gitea_auth, "read_sso_config", return_value=config),
             mock.patch.object(gitea_auth, "list_auth_sources", side_effect=sources),
             mock.patch.object(gitea_auth, "application_host", return_value="git.example.test"),
@@ -456,7 +497,7 @@ class SsoReconcileTests(unittest.TestCase):
         mocks = [patch.start() for patch in patches]
         self.addCleanup(mock.patch.stopall)
         gitea_auth.reconcile_sso()
-        return dict(zip(["read", "list", "host", "register", "run", "restart", "write"], mocks))
+        return dict(zip(["idp", "read", "list", "host", "register", "run", "restart", "write"], mocks))
 
     def reconcile_with(self, config, *, sources):
         mock.patch.stopall()
@@ -487,7 +528,7 @@ class SsoReconcileTests(unittest.TestCase):
         second["restart"].assert_not_called()
 
     def test_admin_group_sets_claim_flags_and_changes_the_fingerprint(self):
-        config = gitea_auth.SsoConfig(True, "idp-reworked1", "ad.example.test", "", "gitea-admin")
+        config = gitea_auth.SsoConfig("ad.example.test", "", "gitea-admin")
         with mock.patch.object(gitea_auth, "read_sso_config", return_value=config):
             m = self.reconcile_with(config, sources=[[], [self.source()]])
         command = m["run"].call_args.args[0]
@@ -497,6 +538,7 @@ class SsoReconcileTests(unittest.TestCase):
         self.assertNotEqual(m["write"].call_args.args[1], plain["write"].call_args.args[1])
         data = m["register"].call_args
         self.assertEqual(data.args[0].admin_group, "gitea-admin")
+        self.assertEqual(data.args[2], "idp-reworked1")
 
     def test_removed_admin_group_clears_the_flags_on_an_existing_source(self):
         m = self.reconcile(applied="old", sources=[[self.source()], [self.source()]])
@@ -514,60 +556,10 @@ class SsoReconcileTests(unittest.TestCase):
         with self.assertRaisesRegex(gitea_auth.ReconcileError, "incompatible"):
             self.reconcile(sources=[[self.source(type_="LDAP (via BindDN)")]])
 
-    def test_disabled_sso_removes_the_source_it_created(self):
-        m = self.reconcile(enabled=False, applied="x", sources=[[self.source()]])
-        m["run"].assert_called_once_with(["admin", "auth", "delete", "--id", "7"])
-        m["register"].assert_not_called()
-        self.assertEqual(m["write"].call_args.args[1], "")
-
-    def test_disabled_sso_blocks_a_source_that_is_still_in_use(self):
-        refused = gitea_auth.ReconcileError("login source is still used by some users")
-        m = self.reconcile(
-            enabled=False, applied="x", sources=[[self.source()]],
-            run_side_effect=[refused, ""],
-        )
-        block = m["run"].call_args.args[0]
-        self.assertEqual(block[:5], ["admin", "auth", "update-oauth", "--id", "7"])
-        self.assertIn("--required-claim-name", block)
-        self.assertEqual(m["write"].call_args.args[1], gitea_auth.SSO_BLOCKED)
-
-    def test_blocked_source_is_not_blocked_again(self):
-        refused = gitea_auth.ReconcileError("login source is still used by some users")
-        m = self.reconcile(
-            enabled=False, applied=gitea_auth.SSO_BLOCKED, sources=[[self.source()]],
-            run_side_effect=[refused],
-        )
-        self.assertEqual(m["run"].call_count, 1)
-        m["write"].assert_not_called()
-
-    def test_reenabling_clears_the_block(self):
-        m = self.reconcile(
-            applied=gitea_auth.SSO_BLOCKED, sources=[[self.source()], [self.source()]]
-        )
-        command = m["run"].call_args.args[0]
-        self.assertEqual(command[:3], ["admin", "auth", "update-oauth"])
-        i = command.index("--required-claim-name")
-        self.assertEqual(command[i + 1], "")
-        m["restart"].assert_called_once_with()
-
-    def test_disabled_sso_leaves_foreign_sources_alone(self):
-        m = self.reconcile(enabled=False, applied="", sources=[[self.source()]])
-        m["run"].assert_not_called()
-
-    def test_idp_failure_is_non_fatal_unless_strict(self):
-        config = gitea_auth.AuthConfig(False, False, "", "", "", "", False)
-        error = gitea_auth.ReconcileError("IdP unavailable")
-        with (
-            mock.patch.object(gitea_auth, "read_setup_mode", return_value="managed"),
-            mock.patch.object(gitea_auth, "read_auth_config", return_value=config),
-            mock.patch.object(gitea_auth, "wait_for_gitea"),
-            mock.patch.object(gitea_auth, "ensure_recovery_admin"),
-            mock.patch.object(gitea_auth, "reconcile_ad"),
-            mock.patch.object(gitea_auth, "reconcile_sso", side_effect=error),
-        ):
-            gitea_auth.reconcile()
-            with self.assertRaises(gitea_auth.ReconcileError):
-                gitea_auth.reconcile(strict_sso=True)
+    def test_no_clearing_of_a_block_remains(self):
+        self.assertFalse(hasattr(gitea_auth, "SSO_BLOCKED"))
+        m = self.reconcile(applied="old", sources=[[self.source()], [self.source()]])
+        self.assertNotIn("--required-claim-name", m["run"].call_args.args[0])
 
 
 class RevokeTests(unittest.TestCase):
@@ -605,10 +597,11 @@ class RevokeTests(unittest.TestCase):
         self.members = {"alice"}
         self.linked = ["alice", "bob", "carol"]
         patches = [
-            mock.patch.object(gitea_auth, "read_setup_mode", return_value="managed"),
+            mock.patch.object(gitea_auth, "read_mode", return_value="sso"),
+            mock.patch.object(gitea_auth, "discover_idp", return_value="idp-reworked1"),
             mock.patch.object(
                 gitea_auth, "read_sso_config",
-                return_value=gitea_auth.SsoConfig(True, "idp-reworked1", "ad.example.test", ""),
+                return_value=gitea_auth.SsoConfig("ad.example.test", ""),
             ),
             mock.patch.object(
                 gitea_auth, "read_recovery_credentials",
@@ -668,12 +661,10 @@ class RevokeTests(unittest.TestCase):
         gitea_auth.revoke_sso_access()
         self.assertEqual(self.calls, [("bob", True, "b-sub", 1)])
 
-    def test_disabled_sso_and_stopped_gitea_do_nothing(self):
-        with mock.patch.object(
-            gitea_auth, "read_sso_config",
-            return_value=gitea_auth.SsoConfig(False, "idp-reworked1", "ad.example.test", ""),
-        ):
-            self.assertEqual(gitea_auth.revoke_sso_access(), {"skipped": "sso disabled"})
+    def test_other_modes_and_stopped_gitea_do_nothing(self):
+        for mode in ("ad", "local", "manual", "pending"):
+            with self.subTest(mode=mode), mock.patch.object(gitea_auth, "read_mode", return_value=mode):
+                self.assertEqual(gitea_auth.revoke_sso_access(), {"skipped": "not in sso mode"})
         with mock.patch.object(
             gitea_auth.subprocess, "run", return_value=types.SimpleNamespace(returncode=3)
         ):

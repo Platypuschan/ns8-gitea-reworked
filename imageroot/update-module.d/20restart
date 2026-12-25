@@ -1,13 +1,19 @@
 #!/bin/bash
 
 #
-# Copyright (C) 2023 Nethesis S.r.l.
+# Copyright (C) 2022 Nethesis S.r.l.
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 
 set -Eeuo pipefail
 exec 1>&2
 
+systemctl --user disable --now gitea-ssh-audit.service 2>/dev/null || true
 systemctl --user daemon-reload
-systemctl --user try-restart gitea.service
-systemctl --user enable --now gitea-sso-revoke.timer
+# The pod unit changed (default network): recreate the pod with its containers.
+systemctl --user restart gitea.service postgresql-app.service gitea-app.service
+if grep -qx 'GITEA_MODE=sso' gitea-mode.env; then
+    systemctl --user enable --now gitea-sso-revoke.timer
+else
+    systemctl --user disable --now gitea-sso-revoke.timer || true
+fi

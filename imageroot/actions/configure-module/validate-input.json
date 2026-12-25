@@ -2,20 +2,40 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "title": "Configure gitea",
     "$id": "http://nethserver.org/json-schema/task/input/gitea/configure-module",
-    "description": "Configure gitea",
+    "description": "Configure gitea. The mode is chosen once, at the first configuration.",
     "examples": [
         {
             "host": "gitea.domain.org",
             "http2https": true,
             "lets_encrypt": true,
-            "setup_mode": "managed",
-            "smarthost_mail": true,
-            "ad_enabled": true,
-            "ad_domain": "ad.domain.org",
+            "mode": "sso",
+            "domain": "ad.domain.org",
+            "sso_admin_group": "gitea-admin",
+            "sso_auto_registration": false,
+            "smarthost_mail": true
+        },
+        {
+            "host": "gitea.domain.org",
+            "http2https": true,
+            "lets_encrypt": true,
+            "mode": "ad",
+            "domain": "ad.domain.org",
             "ad_user_group": "gitea-user",
             "ad_admin_group": "gitea-admin",
             "ad_user_search_base": "CN=Users,DC=ad,DC=domain,DC=org",
             "ad_nested_groups": false
+        },
+        {
+            "host": "gitea.domain.org",
+            "http2https": true,
+            "lets_encrypt": true,
+            "mode": "local"
+        },
+        {
+            "host": "gitea.domain.org",
+            "http2https": true,
+            "lets_encrypt": true,
+            "mode": "manual"
         }
     ],
     "type": "object",
@@ -24,6 +44,7 @@
         "http2https",
         "lets_encrypt"
     ],
+    "additionalProperties": false,
     "properties": {
         "host": {
             "type": "string",
@@ -41,66 +62,44 @@
             "title": "HTTP to HTTPS redirection",
             "description": "Redirect all the HTTP requests to HTTPS"
         },
-        "setup_mode": {
+        "mode": {
             "type": "string",
-            "title": "Initial setup mode",
-            "description": "Choose Gitea's web installer or NS8-managed initialization. The choice is immutable after the first successful configuration.",
-            "enum": ["manual", "managed"]
+            "title": "Mode",
+            "enum": [
+                "sso",
+                "ad",
+                "local",
+                "manual"
+            ],
+            "description": "sso: users sign in through the NS8 IdP. ad: users come from an NS8 Active Directory domain. local: users are created in Gitea, the module locks the installer. manual: Gitea's own web installer, the module does not manage authentication. Required at the first configuration, fixed afterwards."
         },
         "smarthost_mail": {
             "type": "boolean",
             "title": "Send Gitea mail through the NS8 smarthost",
-            "description": "Managed setup only. When disabled, or when the node has no smarthost, the Gitea mailer is disabled and its connection settings are cleared.",
-            "default": false
-        },
-        "sso_enabled": {
-            "type": "boolean",
-            "title": "Single sign-on through an NS8 IdP module",
-            "description": "Managed setup only. Gitea registers its OIDC client at the IdP and keeps the authentication source ns8-sso up to date.",
-            "default": false
-        },
-        "sso_idp_module": {
-            "type": "string",
-            "title": "IdP module instance",
-            "description": "Instance of idp-reworked, for example idp-reworked1.",
-            "pattern": "^[a-zA-Z0-9_.-]*$",
-            "maxLength": 64
-        },
-        "sso_domain": {
-            "type": "string",
-            "title": "User domain of the IdP realm",
-            "maxLength": 253
-        },
-        "sso_admin_group": {
-            "type": "string",
-            "title": "LDAP group of Gitea administrators for SSO",
-            "description": "Members of this LDAP group become Gitea administrators when they sign in through the IdP (groups claim). Empty disables the mapping.",
-            "maxLength": 128,
-            "default": ""
-        },
-        "sso_auto_registration": {
-            "type": "boolean",
-            "title": "Create accounts on the first external OIDC login",
-            "description": "Managed setup only. Users of an OIDC authentication source added in Gitea get an account on first login; password registration stays disabled.",
+            "description": "Not available in manual mode.",
             "default": false
         },
         "mailer_from": {
             "type": "string",
             "title": "Gitea mail sender address",
-            "description": "Optional sender email address used with the NS8 smarthost. Empty uses no-reply@<Gitea hostname>.",
             "maxLength": 254
         },
-        "ad_enabled": {
-            "type": "boolean",
-            "title": "Active Directory authentication",
-            "description": "Manage a Gitea LDAP authentication source from an NS8 Active Directory domain.",
-            "default": false
-        },
-        "ad_domain": {
+        "domain": {
             "type": "string",
-            "title": "NS8 Active Directory domain",
-            "maxLength": 253,
+            "title": "NS8 account domain",
+            "description": "Required in the sso and ad modes.",
+            "maxLength": 253
+        },
+        "sso_admin_group": {
+            "type": "string",
+            "title": "Administrator group of the IdP",
+            "maxLength": 128,
             "default": ""
+        },
+        "sso_auto_registration": {
+            "type": "boolean",
+            "title": "Create Gitea accounts at the first single sign-on",
+            "default": false
         },
         "ad_user_group": {
             "type": "string",
@@ -129,35 +128,45 @@
     "allOf": [
         {
             "if": {
-                "required": ["setup_mode"],
+                "required": [
+                    "mode"
+                ],
                 "properties": {
-                    "setup_mode": {"const": "manual"}
+                    "mode": {
+                        "enum": [
+                            "sso",
+                            "ad"
+                        ]
+                    }
                 }
             },
             "then": {
+                "required": [
+                    "domain"
+                ],
                 "properties": {
-                    "ad_enabled": {"const": false},
-                    "smarthost_mail": {"const": false}
+                    "domain": {
+                        "minLength": 1
+                    }
                 }
             }
         },
         {
             "if": {
-                "required": ["ad_enabled"],
+                "required": [
+                    "mode"
+                ],
                 "properties": {
-                    "ad_enabled": {"const": true}
+                    "mode": {
+                        "const": "manual"
+                    }
                 }
             },
             "then": {
-                "required": [
-                    "ad_domain",
-                    "ad_user_group",
-                    "ad_admin_group"
-                ],
                 "properties": {
-                    "ad_domain": {"minLength": 1},
-                    "ad_user_group": {"minLength": 1},
-                    "ad_admin_group": {"minLength": 1}
+                    "smarthost_mail": {
+                        "const": false
+                    }
                 }
             }
         }

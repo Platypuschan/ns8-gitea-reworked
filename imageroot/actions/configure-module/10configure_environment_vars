@@ -12,67 +12,64 @@ import sys
 
 import agent
 
-
-AUTH_DEFAULTS = {
-    "GITEA_AUTH_ENABLED": "false",
-    "GITEA_AUTH_SOURCE_MANAGED": "false",
+MODE_FILE = "gitea-mode.env"
+MODES = ("sso", "ad", "local", "manual")
+AD_DEFAULTS = {
     "GITEA_AUTH_DOMAIN": "",
     "GITEA_AUTH_USER_GROUP": "gitea-user",
     "GITEA_AUTH_ADMIN_GROUP": "gitea-admin",
     "GITEA_AUTH_USER_SEARCH_BASE": "",
     "GITEA_AUTH_NESTED_GROUPS": "false",
 }
-
-SETUP_ENV_FILE = "gitea-setup.env"
-SETUP_MODES = {"manual", "managed"}
 MANAGED_POLICY_KEYS = {
     "GITEA__service__DISABLE_REGISTRATION",
     "GITEA__service__REQUIRE_SIGNIN_VIEW",
     "GITEA__repository__DEFAULT_PRIVATE",
     "GITEA__security__INSTALL_LOCK",
-    "GITEA__service__ALLOW_ONLY_EXTERNAL_REGISTRATION",
-    "GITEA__oauth2_client__ENABLE_AUTO_REGISTRATION",
-    "GITEA__oauth2_client__USERNAME",
-    "GITEA__oauth2_client__ACCOUNT_LINKING",
 }
+GROUP_PATTERN = r"[^/,\r\n]{1,128}"
 
 
 def parse_bool(value):
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
+def read_envfile_or_empty(name):
+    try:
+        return agent.read_envfile(name)
+    except FileNotFoundError:
+        return {}
+
+
 data = json.load(sys.stdin)
 host = data["host"].strip().rstrip(".")
 ssh_port = os.environ["SSH_TCP_PORT"]
 
-setup = agent.read_envfile(SETUP_ENV_FILE)
-current_setup_mode = setup.get("GITEA_SETUP_MODE", "").strip().lower()
-
+# --- mode: chosen once, never changed ------------------------------------
+stored = read_envfile_or_empty(MODE_FILE)
+current_mode = stored.get("GITEA_MODE", "").strip().lower()
 agent.assert_exp(
-    current_setup_mode in SETUP_MODES | {"pending"},
-    "The stored Gitea setup mode is invalid.",
+    current_mode in set(MODES) | {"pending"},
+    "The stored Gitea mode is invalid.",
 )
-requested_setup_mode = str(data.get("setup_mode", "")).strip().lower()
-if not requested_setup_mode:
-    # Keep older API clients working. On their first request, retain the
-    # automatic setup behavior that predates the explicit mode selector.
-    requested_setup_mode = (
-        "managed" if current_setup_mode == "pending" else current_setup_mode
+requested_mode = str(data.get("mode", "")).strip().lower()
+if current_mode == "pending":
+    agent.assert_exp(
+        requested_mode in MODES,
+        "Choose the Gitea mode: sso, ad, local or manual.",
     )
-agent.assert_exp(
-    requested_setup_mode in SETUP_MODES,
-    "Choose either the manual or managed Gitea setup mode.",
-)
-agent.assert_exp(
-    current_setup_mode in {"pending", requested_setup_mode},
-    "The Gitea setup mode is fixed after the first configuration.",
-)
-setup_mode = requested_setup_mode
+    mode = requested_mode
+else:
+    # Restore and clone requests omit the mode: the restored state keeps it.
+    agent.assert_exp(
+        requested_mode in {"", current_mode},
+        "The Gitea mode is fixed after the first configuration.",
+    )
+    mode = current_mode
+managed = mode != "manual"
 
-# An omitted field comes from a legacy client or a restore/clone request.
-# Preserve the configured sender in that case; an empty value resets it to
-# the default address based on the application hostname.
-mailer_from = setup.get("GITEA_MAILER_FROM", "")
+# --- mail (managed modes only) -------------------------------------------------
+mailer_from = stored.get("GITEA_MAILER_FROM", "")
 if "mailer_from" in data:
     mailer_from = str(data["mailer_from"]).strip()
 agent.assert_exp(
@@ -85,42 +82,24 @@ agent.assert_exp(
     )),
     "Enter a valid email address for the Gitea mail sender.",
 )
-
-# Mail through the NS8 smarthost is an explicit opt-in for managed instances.
-# An omitted field (legacy client, restore, clone) keeps the stored choice.
-mail_smarthost = parse_bool(setup.get("GITEA_MAIL_SMARTHOST", "false"))
+mail_smarthost = parse_bool(stored.get("GITEA_MAIL_SMARTHOST", "false"))
 if "smarthost_mail" in data:
     mail_smarthost = bool(data["smarthost_mail"])
-if setup_mode == "manual":
+if not managed:
     agent.assert_exp(
-        not ("smarthost_mail" in data and mail_smarthost),
-        "Mail through the NS8 smarthost requires managed setup mode.",
+        not (data.get("smarthost_mail") or data.get("mailer_from")),
+        "Mail through the NS8 smarthost is not available in manual mode.",
     )
-    # Gitea's installer and administrator own the mailer in manual mode.
     mail_smarthost = False
+    mailer_from = ""
 
-# Automatic account creation for users of an external OIDC source (for example
-# idp-reworked) is an explicit opt-in. Password registration stays disabled.
-# An omitted field (legacy client, restore, clone) keeps the stored choice.
-sso_auto_registration = parse_bool(setup.get("GITEA_SSO_AUTO_REGISTRATION", "false"))
-if "sso_auto_registration" in data:
-    sso_auto_registration = bool(data["sso_auto_registration"])
-if setup_mode == "manual":
-    agent.assert_exp(
-        not ("sso_auto_registration" in data and sso_auto_registration),
-        "Automatic SSO account creation requires managed setup mode.",
-    )
-    sso_auto_registration = False
-
-try:
-    gitea = agent.read_envfile("gitea.env")
-except FileNotFoundError:
-    gitea = {}
-
+# --- Gitea settings -------------------------------------------------------------
+gitea = read_envfile_or_empty("gitea.env")
 gitea.update(
     {
         "GITEA__server__DOMAIN": host,
         "GITEA__server__ROOT_URL": f"https://{host}/",
+        # Never derive the public URL from request headers.
         "GITEA__server__PUBLIC_URL_DETECTION": "never",
         "GITEA__server__DISABLE_SSH": "false",
         "GITEA__server__SSH_DOMAIN": host,
@@ -128,171 +107,123 @@ gitea.update(
         "GITEA__server__SSH_PORT": ssh_port,
     }
 )
-if setup_mode == "managed":
+if managed:
     gitea.update(
         {
-            # Private-by-default policy for the intended local repository service.
+            # Private by default, no self-registration, installer locked.
             "GITEA__service__DISABLE_REGISTRATION": "true",
             "GITEA__service__REQUIRE_SIGNIN_VIEW": "true",
             "GITEA__repository__DEFAULT_PRIVATE": "private",
-            # Skip the interactive installer. Database migrations and all initial
-            # security settings are applied automatically by Gitea and this module.
             "GITEA__security__INSTALL_LOCK": "true",
-            # Gitea persists these values in app.ini, so write them explicitly
-            # in both states instead of omitting them when disabled.
-            "GITEA__service__ALLOW_ONLY_EXTERNAL_REGISTRATION": str(
-                sso_auto_registration
-            ).lower(),
-            "GITEA__oauth2_client__ENABLE_AUTO_REGISTRATION": str(
-                sso_auto_registration
-            ).lower(),
-            "GITEA__oauth2_client__USERNAME": "preferred_username",
-            # Accounts are linked by user name or e-mail: the IdP user names come
-            # from the same directory as the Gitea LDAP source.
-            "GITEA__oauth2_client__ACCOUNT_LINKING": "auto",
         }
     )
 else:
-    # Do not set INSTALL_LOCK=false as an environment override: after the web
-    # installer sets it to true, such an override could reopen the installer on
-    # a later container start. Gitea owns these values in manual mode.
+    # Never set INSTALL_LOCK=false by environment: after the web installer has
+    # run, that override could reopen it at a later start.
     for key in MANAGED_POLICY_KEYS:
         gitea.pop(key, None)
 
-try:
-    auth = agent.read_envfile("gitea-auth.env")
-except FileNotFoundError:
-    auth = dict(AUTH_DEFAULTS)
+ad = dict(AD_DEFAULTS)
+sso = read_envfile_or_empty("gitea-sso.env")
+sso_auto_registration = parse_bool(stored.get("GITEA_SSO_AUTO_REGISTRATION", "false"))
+domain = ""
 
-# Older API clients do not send AD fields. Preserve the existing settings in
-# that case so host/certificate changes and restores cannot disable AD login.
-auth_fields = {
-    "ad_enabled",
-    "ad_domain",
-    "ad_user_group",
-    "ad_admin_group",
-    "ad_user_search_base",
-    "ad_nested_groups",
-}
-if setup_mode == "manual":
+if mode == "ad":
+    ad |= read_envfile_or_empty("gitea-auth.env")
+    for key, field in (
+        ("GITEA_AUTH_DOMAIN", "domain"),
+        ("GITEA_AUTH_USER_GROUP", "ad_user_group"),
+        ("GITEA_AUTH_ADMIN_GROUP", "ad_admin_group"),
+        ("GITEA_AUTH_USER_SEARCH_BASE", "ad_user_search_base"),
+    ):
+        if field in data:
+            ad[key] = str(data[field]).strip()
+    if "ad_nested_groups" in data:
+        ad["GITEA_AUTH_NESTED_GROUPS"] = str(bool(data["ad_nested_groups"])).lower()
+    domain = ad["GITEA_AUTH_DOMAIN"]
+    agent.assert_exp(domain, "An account domain is required for the ad mode.")
+    agent.assert_exp(ad["GITEA_AUTH_USER_GROUP"], "The AD user group is required.")
+    agent.assert_exp(ad["GITEA_AUTH_ADMIN_GROUP"], "The AD admin group is required.")
     agent.assert_exp(
-        not bool(data.get("ad_enabled", False)),
-        "Managed Active Directory login requires managed setup mode.",
-    )
-    auth = dict(AUTH_DEFAULTS)
-elif auth_fields.intersection(data):
-    enabled = bool(data.get("ad_enabled", False))
-    domain = str(data.get("ad_domain", "")).strip()
-    user_group = str(data.get("ad_user_group", "gitea-user")).strip()
-    admin_group = str(data.get("ad_admin_group", "gitea-admin")).strip()
-    user_search_base = str(data.get("ad_user_search_base", "")).strip()
-    nested_groups = bool(data.get("ad_nested_groups", False))
-
-    agent.assert_exp(not enabled or domain, "An AD account domain is required.")
-    agent.assert_exp(not enabled or user_group, "The AD user group is required.")
-    agent.assert_exp(not enabled or admin_group, "The AD admin group is required.")
-    agent.assert_exp(
-        not enabled or user_group.casefold() != admin_group.casefold(),
+        ad["GITEA_AUTH_USER_GROUP"].casefold() != ad["GITEA_AUTH_ADMIN_GROUP"].casefold(),
         "The AD user and administrator groups must be different.",
     )
-    auth.update(
+    # Gitea's own LDAP synchronization deactivates users who left the group.
+    gitea.update(
         {
-            "GITEA_AUTH_ENABLED": str(enabled).lower(),
-            # Once enabled, this reserved source remains module-managed so a
-            # later disable operation can safely deactivate it. Legacy sources
-            # are never touched merely because their name happens to match.
-            "GITEA_AUTH_SOURCE_MANAGED": str(
-                enabled
-                or parse_bool(auth.get("GITEA_AUTH_SOURCE_MANAGED", "false"))
-            ).lower(),
-            "GITEA_AUTH_DOMAIN": domain,
-            "GITEA_AUTH_USER_GROUP": user_group,
-            "GITEA_AUTH_ADMIN_GROUP": admin_group,
-            "GITEA_AUTH_USER_SEARCH_BASE": user_search_base,
-            "GITEA_AUTH_NESTED_GROUPS": str(nested_groups).lower(),
+            "GITEA__cron_0X2E_sync_external_users__ENABLED": "true",
+            "GITEA__cron_0X2E_sync_external_users__RUN_AT_START": "true",
+            "GITEA__cron_0X2E_sync_external_users__SCHEDULE": "@every 5m",
+            "GITEA__cron_0X2E_sync_external_users__UPDATE_EXISTING": "true",
         }
     )
-else:
-    auth = AUTH_DEFAULTS | auth
 
-enabled = setup_mode == "managed" and parse_bool(auth.get("GITEA_AUTH_ENABLED"))
-domain = auth.get("GITEA_AUTH_DOMAIN", "").strip()
-
-# SSO through an NS8 IdP module (idp-reworked). Omitted fields (legacy client,
-# restore, clone) keep the stored choice; Gitea registers its OIDC client
-# itself, so the domain must stay bound for as long as SSO is enabled.
-try:
-    sso = agent.read_envfile("gitea-sso.env")
-except FileNotFoundError:
-    sso = {}
-sso_enabled = parse_bool(sso.get("GITEA_SSO_ENABLED", "false"))
-sso_idp_module = sso.get("GITEA_SSO_IDP_MODULE", "").strip()
-sso_domain = sso.get("GITEA_SSO_DOMAIN", "").strip()
-sso_admin_group = sso.get("GITEA_SSO_ADMIN_GROUP", "").strip()
-sso_fields = {"sso_enabled", "sso_idp_module", "sso_domain", "sso_admin_group"}
-if "sso_admin_group" in data:
-    sso_admin_group = str(data["sso_admin_group"]).strip()
-if "sso_enabled" in data:
-    sso_enabled = bool(data["sso_enabled"])
-if "sso_idp_module" in data:
-    sso_idp_module = str(data["sso_idp_module"]).strip()
-if "sso_domain" in data:
-    sso_domain = str(data["sso_domain"]).strip()
-if setup_mode == "manual":
+if mode == "sso":
+    domain = str(data.get("domain", sso.get("GITEA_SSO_DOMAIN", ""))).strip()
+    admin_group = str(data.get("sso_admin_group", sso.get("GITEA_SSO_ADMIN_GROUP", ""))).strip()
+    if "sso_auto_registration" in data:
+        sso_auto_registration = bool(data["sso_auto_registration"])
+    agent.assert_exp(domain, "An account domain is required for the sso mode.")
     agent.assert_exp(
-        not ("sso_enabled" in data and sso_enabled),
-        "SSO through the NS8 IdP requires managed setup mode.",
+        not admin_group or re.fullmatch(GROUP_PATTERN, admin_group),
+        "The SSO administrator group name is invalid.",
     )
-    sso_enabled = False
-agent.assert_exp(
-    not sso_enabled or (sso_idp_module and sso_domain),
-    "An IdP module and a user domain are required for SSO.",
-)
-agent.assert_exp(
-    not sso_admin_group or re.fullmatch(r"[^/,\r\n]{1,128}", sso_admin_group),
-    "The SSO administrator group name is invalid.",
-)
-if sso_enabled:
-    # The IdP must be an idp-reworked instance of this cluster.
-    image_url = agent.redis_connect(use_replica=True).hget(
-        f"module/{sso_idp_module}/environment", "IMAGE_URL"
-    ) or ""
-    agent.assert_exp(
-        re.search(r"/idp-reworked(:|@|$)", image_url) is not None,
-        f"{sso_idp_module} is not an idp-reworked module instance.",
+    if "domain" in data:
+        # Exactly one OIDC provider module (idp-reworked) must exist in the
+        # cluster. A restore or clone request carries no domain and must not
+        # fail because the IdP is not there yet.
+        providers = agent.list_service_providers(
+            agent.redis_connect(use_replica=True), "oidc", "http"
+        )
+        agent.assert_exp(
+            len({p.get("module_id") for p in providers if p.get("module_id")}) == 1,
+            "Exactly one OIDC provider module (idp-reworked) is required.",
+        )
+    sso = {
+        "GITEA_SSO_DOMAIN": domain,
+        "GITEA_SSO_ADMIN_GROUP": admin_group,
+        "GITEA_SSO_APPLIED": sso.get("GITEA_SSO_APPLIED", ""),
+    }
+    gitea.update(
+        {
+            # Persisted into app.ini by the image: always write both states.
+            "GITEA__service__ALLOW_ONLY_EXTERNAL_REGISTRATION": str(sso_auto_registration).lower(),
+            "GITEA__oauth2_client__ENABLE_AUTO_REGISTRATION": str(sso_auto_registration).lower(),
+            "GITEA__oauth2_client__USERNAME": "preferred_username",
+            # IdP user names come from the same directory as local accounts.
+            "GITEA__oauth2_client__ACCOUNT_LINKING": "auto",
+        }
     )
-# The domain stays bound while SSO is switched off: the IdP deletes the client
-# of a module that loses the domain, together with its access group policy.
-agent.bind_user_domains(
-    sorted({d for d in ([domain] if enabled else []) + ([sso_domain] if setup_mode == "managed" else []) if d}),
-    check=bool(auth_fields.intersection(data)) or bool(sso_fields.intersection(data)),
-)
 
-# Persist the one-time choice only after validation and the strict cluster
-# domain binding have succeeded. A rejected first request must remain retryable.
+# A strict binding fails here, before anything is stored, if the domain is
+# unknown. Restore and clone requests carry no domain: they bind best-effort
+# and the user-domain-changed event retries.
+if domain:
+    agent.bind_user_domains([domain], check="domain" in data)
+
+# Persist the one-time mode only after validation and the domain binding have
+# succeeded: a rejected first request stays retryable.
 agent.write_envfile(
-    SETUP_ENV_FILE,
+    MODE_FILE,
     {
-        "GITEA_SETUP_MODE": setup_mode,
+        "GITEA_MODE": mode,
         "GITEA_MAILER_FROM": mailer_from,
         "GITEA_MAIL_SMARTHOST": str(mail_smarthost).lower(),
         "GITEA_SSO_AUTO_REGISTRATION": str(sso_auto_registration).lower(),
     },
 )
-os.chmod(SETUP_ENV_FILE, 0o600)
-# The applied fingerprint is owned by the reconciliation and kept here.
+os.chmod(MODE_FILE, 0o600)
+agent.write_envfile("gitea.env", gitea)
+os.chmod("gitea.env", 0o600)
+# Both files always exist, so the backup definition has no optional entries.
+agent.write_envfile("gitea-auth.env", ad)
+os.chmod("gitea-auth.env", 0o600)
 agent.write_envfile(
     "gitea-sso.env",
     {
-        "GITEA_SSO_ENABLED": str(sso_enabled).lower(),
-        "GITEA_SSO_IDP_MODULE": sso_idp_module,
-        "GITEA_SSO_DOMAIN": sso_domain,
-        "GITEA_SSO_ADMIN_GROUP": sso_admin_group,
+        "GITEA_SSO_DOMAIN": sso.get("GITEA_SSO_DOMAIN", ""),
+        "GITEA_SSO_ADMIN_GROUP": sso.get("GITEA_SSO_ADMIN_GROUP", ""),
         "GITEA_SSO_APPLIED": sso.get("GITEA_SSO_APPLIED", ""),
     },
 )
 os.chmod("gitea-sso.env", 0o600)
-agent.write_envfile("gitea.env", gitea)
-os.chmod("gitea.env", 0o600)
-agent.write_envfile("gitea-auth.env", auth)
-os.chmod("gitea-auth.env", 0o600)

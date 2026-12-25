@@ -13,8 +13,10 @@ import os
 request = json.load(sys.stdin)
 renv = request['environment']
 
+# The DNS may not point to this node yet: a restore never asks for a
+# Let's Encrypt certificate. The administrator enables it afterwards.
 configure_retval = agent.tasks.run(agent_id=os.environ['AGENT_ID'], action='configure-module', data={
-    "lets_encrypt": renv["TRAEFIK_LETS_ENCRYPT"] == "True",
+    "lets_encrypt": False,
     "host": renv["TRAEFIK_HOST"],
     "http2https": renv["TRAEFIK_HTTP2HTTPS"] == "True",
 })
