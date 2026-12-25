@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Removal of the central IdP MFA mode (GITEA_CENTRAL_AUTH=idp_mfa) of releases up to 0.4.30.
+"""Removal of the central IdP MFA mode (GITEA_CENTRAL_AUTH=idp_mfa) of releases up to 0.4.31.
 
 Two-factor authentication belongs to Gitea itself: every user enables it in
 the own account settings. The central mode left behind persisted settings

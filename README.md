@@ -196,7 +196,7 @@ Limits:
 
 Two-factor authentication is Gitea's own: every user turns on TOTP or a
 security key in the own account settings. The IdP does not provide or require a
-factor. Releases up to 0.4.30 had an opt-in `central_auth: "idp_mfa"` mode; the
+factor. Releases up to 0.4.31 had an opt-in `central_auth: "idp_mfa"` mode; the
 first update or restore after it returns the instance to the normal managed
 configuration (password sign-in, the `ns8-sso` source without required claim
 and without skip-local-2fa) and revokes the private automation token.
