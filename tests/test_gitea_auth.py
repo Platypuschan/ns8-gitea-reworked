@@ -680,17 +680,14 @@ class RevokeTests(unittest.TestCase):
             self.assertEqual(gitea_auth.revoke_sso_access(), {"skipped": "gitea is not running"})
         self.assertEqual(self.calls, [])
 
-    def test_revoke_run_first_follows_the_idp_epoch_and_survives_its_failure(self):
-        import gitea_central
-        for heal in (mock.Mock(return_value=True), mock.Mock(side_effect=RuntimeError("boom"))):
-            with mock.patch.object(gitea_central, "heal_epoch_drift", heal), mock.patch.object(
-                gitea_auth, "revoke_sso_access", return_value={"skipped": "x"}
-            ) as revoke, mock.patch.object(
-                gitea_auth, "authentication_lock", return_value=contextlib.nullcontext()
-            ):
-                self.assertEqual(gitea_auth.revoke_main(), 0)
-            heal.assert_called_once_with()
-            revoke.assert_called_once_with()
+    def test_revoke_run_does_not_touch_the_idp_policy(self):
+        with mock.patch.object(
+            gitea_auth, "revoke_sso_access", return_value={"skipped": "x"}
+        ) as revoke, mock.patch.object(
+            gitea_auth, "authentication_lock", return_value=contextlib.nullcontext()
+        ):
+            self.assertEqual(gitea_auth.revoke_main(), 0)
+        revoke.assert_called_once_with()
 
     def test_main_reports_errors_in_the_status_file(self):
         with mock.patch.object(

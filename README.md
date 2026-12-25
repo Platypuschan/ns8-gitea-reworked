@@ -192,29 +192,14 @@ Limits:
   the same user domain leaves the client in the old IdP; remove it there.
 - The IdP instance and domain are chosen from lists in the Settings page.
 
-## Central IdP MFA (explicit opt-in)
+## Two-factor authentication
 
-Managed instances may opt into `central_auth: "idp_mfa"` after SSO is configured,
-AD password login is disabled, existing accounts are explicitly linked, and the
-IdP reports an operational central password+TOTP policy. The default remains
-`legacy`; installation/update alone never performs this migration.
-
-Read [the central authentication contract and recovery procedure](docs/CENTRAL-MFA.md)
-**before** enabling it. This mode denies password form and password-Basic access
-in Gitea's backend, including the recovery administrator. Recovery and module
-automation use the documented privileged NS8/CLI path, not a hidden public login
-exception. The callback requires the current achieved MFA claim from the trusted
-IdP, not merely an enrolled factor or a static claim. Existing browser/remember-me
-sessions are invalidated at cutover; PATs, SSH keys and deploy keys retain their
-separate documented machine-access policy. Existing local MFA factors are not
-deleted. No live cutover or release is implied by this development candidate.
-
-**Accepted private-server limitation:** native manual account linking remains
-available after successful IdP MFA. Someone who also knows another Gitea
-account's password can link and access that account, including recovery admin.
-The owner accepts this residual risk for known family/friends; it is **not**
-fixed and this mode does not guarantee MFA for that target identity. See the
-[documented manual-link boundary and strict test results](docs/CENTRAL-MFA.md).
+Two-factor authentication is Gitea's own: every user turns on TOTP or a
+security key in the own account settings. The IdP does not provide or require a
+factor. Releases up to 0.4.31 had an opt-in `central_auth: "idp_mfa"` mode; the
+first update or restore after it returns the instance to the normal managed
+configuration (password sign-in, the `ns8-sso` source without required claim
+and without skip-local-2fa) and revokes the private automation token.
 
 ## Active Directory login
 

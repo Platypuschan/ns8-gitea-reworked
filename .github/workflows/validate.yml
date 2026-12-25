@@ -126,10 +126,6 @@ jobs:
         run: yarn install --immutable
         working-directory: ui
 
-      - name: Central authentication UI behavior
-        run: node --test tests/*.test.cjs
-        working-directory: ui
-
       - name: Lint
         run: yarn lint
         working-directory: ui

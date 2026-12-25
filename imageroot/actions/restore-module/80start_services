@@ -13,7 +13,8 @@ exec 1>&2
 
 touch smarthost.env
 
-gitea-central-auth --restored
+# Leave the central MFA mode of a restored older backup.
+gitea-remove-central
 systemctl --user enable gitea.service
 systemctl --user restart gitea.service
 
