@@ -28,7 +28,7 @@ jobs:
           [[ -n "$from" ]] || exit 65
           tag="${from}-$(date -u +%Y%m%d)-${GITHUB_RUN_NUMBER}"
           printf '%s' "$GH_TOKEN" | buildah login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          buildah build -t "$base:$tag" -f runtime/postgres/Containerfile runtime/postgres
+          buildah build --layers -t "$base:$tag" -f runtime/postgres/Containerfile runtime/postgres
           buildah push "$base:$tag" "docker://$base:$tag"
           digest="$(skopeo inspect "docker://$base:$tag" --format '{{.Digest}}')"
           echo "Pin in build-images.sh: $base@$digest" | tee -a "$GITHUB_STEP_SUMMARY"
