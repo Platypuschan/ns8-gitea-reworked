@@ -4,9 +4,6 @@ name: Build the PostgreSQL runtime image
 # printed digest in build-images.sh.
 on:
   workflow_dispatch:
-  push:
-    branches: [claude/postgres-runtime]
-    paths: [.github/workflows/postgres-runtime.yml]
 permissions:
   contents: read
   packages: write

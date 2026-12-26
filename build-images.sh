@@ -14,7 +14,7 @@ reponame="gitea-reworked"
 # Keep runtime images pinned: upgrades are reviewed and tested through Renovate PRs.
 # PostgreSQL: runtime/postgres/Containerfile (upstream image plus Alpine security
 # updates), built by the postgres-runtime workflow and pinned here by digest.
-postgres_image="ghcr.io/platypuschan/gitea-reworked-runtime/postgres@sha256:4976b668619b7c7a964de0bddcbdd72e15d44977fc4de41491937432e708b4b7"
+postgres_image="ghcr.io/platypuschan/gitea-reworked-runtime/postgres@sha256:337b7a49ded8b02401127c5599b4b6707d9179965d505566885f2bc6882b0d79"
 gitea_image="docker.gitea.com/gitea:28.5.0"
 node_image="docker.io/library/node:26.15.1-slim"
 
