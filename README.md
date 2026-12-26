@@ -10,7 +10,7 @@ through the NS8 framework and optional mail through the NS8 smarthost.
 ## Runtime versions
 
 Runtime images are pinned in `build-images.sh` and updated through reviewed
-Renovate pull requests: Gitea 28.5.0, PostgreSQL 15.20 (Alpine 3.23) and
+Renovate pull requests: Gitea 28.5.0, PostgreSQL 15.20 (Alpine 3.25) and
 Node.js for the UI build. PostgreSQL stays on major version 15 so that an
 ordinary module update never needs a database migration. The module requires
 NS8 core 3.26.2 or newer.
