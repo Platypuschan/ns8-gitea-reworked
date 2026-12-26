@@ -3,6 +3,12 @@ import json
 import re
 import runpy
 import unittest
+import sys as _sys
+from pathlib import Path as _Path
+
+PYPKG = str(_Path(__file__).resolve().parents[1] / "imageroot/pypkg")
+if PYPKG not in _sys.path:
+    _sys.path.insert(0, PYPKG)
 from pathlib import Path
 
 from test_port_allocation import (
