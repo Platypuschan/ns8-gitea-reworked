@@ -33,6 +33,9 @@ not possible, and requests that name another mode are rejected.
   Requires `domain`; optional `ad_user_group`, `ad_admin_group`,
   `ad_user_search_base`, `ad_nested_groups`. Gitea synchronizes the users
   every five minutes and deactivates those who left the group.
+  Every user, administrators included, must be a member of the user group
+  (`gitea-user`); membership in the admin group (`gitea-admin`) additionally
+  grants Gitea administrator rights. Disabled AD accounts are rejected.
 - `local`: Gitea users are created in Gitea. No directory is needed.
 - `manual`: Gitea's own web installer. The module manages neither login nor
   mail. Open Gitea immediately after saving and finish the installation.

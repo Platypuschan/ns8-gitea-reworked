@@ -236,7 +236,9 @@
                   v-model.trim="ssoAccessGroup"
                   class="mg-bottom"
                   :invalid-message="$t(error.sso_access_group)"
-                  :disabled="loading.getConfiguration || loading.configureModule"
+                  :disabled="
+                    loading.getConfiguration || loading.configureModule
+                  "
                   ref="sso_access_group"
                 >
                 </cv-text-input>
