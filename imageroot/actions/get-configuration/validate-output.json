@@ -20,7 +20,12 @@
       "ad_user_group": "gitea-user",
       "ad_admin_group": "gitea-admin",
       "ad_user_search_base": "CN=Users,DC=ad,DC=domain,DC=org",
-      "ad_nested_groups": false
+      "ad_nested_groups": false,
+      "sso_access_group": "services_gitea",
+      "sso_access": {
+        "state": "none",
+        "group": ""
+      }
     }
   ],
   "type": "object",
@@ -40,7 +45,9 @@
     "ad_user_group",
     "ad_admin_group",
     "ad_user_search_base",
-    "ad_nested_groups"
+    "ad_nested_groups",
+    "sso_access_group",
+    "sso_access"
   ],
   "additionalProperties": false,
   "properties": {
@@ -102,6 +109,36 @@
     },
     "ad_nested_groups": {
       "type": "boolean"
+    },
+    "sso_access_group": {
+      "type": "string"
+    },
+    "sso_access": {
+      "type": "object",
+      "description": "State of the IdP access policy of the client (sso mode only).",
+      "required": [
+        "state",
+        "group"
+      ],
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "none",
+            "ok",
+            "pending",
+            "mismatch",
+            "broken",
+            "unknown"
+          ]
+        },
+        "group": {
+          "type": "string"
+        },
+        "client_id": {
+          "type": "string"
+        }
+      }
     }
   }
 }

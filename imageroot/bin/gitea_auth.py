@@ -26,14 +26,17 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
+
+import gitea_idp_access
 
 AUTH_ENV_FILE = "gitea-auth.env"
 SETUP_ENV_FILE = "gitea-mode.env"
 MODES = {"sso", "ad", "local", "manual"}
 MANAGED_MODES = {"sso", "ad", "local"}
+DEFAULT_ACCESS_GROUP = gitea_idp_access.DEFAULT_ACCESS_GROUP
 RECOVERY_ENV_FILE = "gitea-recovery.env"
 LOCK_FILE = ".gitea-auth.lock"
 MANAGED_SOURCE_NAME = "NS8 Active Directory"
@@ -744,6 +747,9 @@ class SsoConfig:
     domain: str
     applied: str
     admin_group: str = ""
+    # The LDAP group the module expects for its IdP client. The IdP lets only
+    # an administrator assign it, the module declares it and reports the state.
+    access_group: str = ""
 
 
 def read_sso_config() -> SsoConfig:
@@ -757,6 +763,7 @@ def read_sso_config() -> SsoConfig:
         domain=values.get("GITEA_SSO_DOMAIN", "").strip(),
         applied=values.get("GITEA_SSO_APPLIED", "").strip(),
         admin_group=values.get("GITEA_SSO_ADMIN_GROUP", "").strip(),
+        access_group=values.get("GITEA_SSO_ACCESS_GROUP", "").strip(),
     )
 
 
@@ -768,6 +775,7 @@ def write_sso_applied(config: SsoConfig, applied: str) -> None:
         {
             "GITEA_SSO_DOMAIN": config.domain,
             "GITEA_SSO_ADMIN_GROUP": config.admin_group,
+            "GITEA_SSO_ACCESS_GROUP": config.access_group,
             "GITEA_SSO_APPLIED": applied,
         },
     )
@@ -801,6 +809,25 @@ def application_host() -> str:
     return host
 
 
+def adopt_access_group(config: SsoConfig, idp_module: str) -> SsoConfig:
+    """Instances of earlier versions stored no access group. Keep the group the
+    IdP enforces for them, so that the update never locks users out; without
+    any group the default is declared."""
+
+    if config.access_group:
+        return config
+    group = DEFAULT_ACCESS_GROUP
+    try:
+        state = idp_client_access(config, idp_module)
+        if state.get("enforced") and isinstance(state.get("group"), str) and state["group"]:
+            group = state["group"]
+    except ReconcileError:
+        pass
+    adopted = replace(config, access_group=group)
+    write_sso_applied(adopted, adopted.applied)
+    return adopted
+
+
 def register_sso_client(config: SsoConfig, host: str, idp_module: str) -> dict[str, str]:
     """Create or update this module's OIDC client; the IdP keeps its secret."""
 
@@ -816,11 +843,14 @@ def register_sso_client(config: SsoConfig, host: str, idp_module: str) -> dict[s
                 "redirect_uris": [callback],
                 "post_logout_redirect_uris": [f"https://{host}/"],
                 "web_origins": [f"https://{host}"],
-                # Fail closed: nobody signs in until an administrator picks
-                # the LDAP group on the IdP access page. The IdP never clears
-                # this flag, so a client that is deleted and registered again
-                # (SSO switched off and on) cannot lose its restriction.
+                # Fail closed: nobody signs in until an IdP administrator
+                # assigns the LDAP group on the IdP access page. The module
+                # declares the group it expects; the IdP then rejects any
+                # other group (state "mismatch"). The IdP never clears this
+                # flag, so a client that is deleted and registered again
+                # cannot lose its restriction.
                 "access_required": True,
+                "expected_access_group": config.access_group,
                 # Current LDAP memberships in the administrator group, read
                 # live by the IdP at every token. An IdP without this feature
                 # ignores the attribute.
@@ -835,7 +865,8 @@ def register_sso_client(config: SsoConfig, host: str, idp_module: str) -> dict[s
     if response.get("exit_code") != 0:
         raise ReconcileError(
             f"The IdP {idp_module} rejected register-client for domain "
-            f"{config.domain}. Check that the module is bound to the domain."
+            f"{config.domain}. Check that the module is bound to the domain and "
+            f"that the LDAP group {config.access_group!r} exists in it."
         )
     output = response.get("output")
     registration = json.loads(output) if isinstance(output, str) else output
@@ -867,6 +898,7 @@ def reconcile_sso() -> None:
 
     host = application_host()
     idp_module = discover_idp()
+    config = adopt_access_group(config, idp_module)
     registration = register_sso_client(config, host, idp_module)
     discovery = registration["issuer"].rstrip("/") + "/.well-known/openid-configuration"
     fingerprint = hashlib.sha256(
@@ -939,30 +971,27 @@ def reconcile(strict: bool = False) -> None:
 # ---------------------------------------------------------------------------
 
 
-def idp_access_group(config: SsoConfig, idp_module: str) -> str:
-    """The LDAP group the administrator selected for this client at the IdP."""
-
-    import agent.tasks
+def idp_client_access(config: SsoConfig, idp_module: str) -> dict:
+    """The raw access state of this module's client, as the IdP reports it."""
 
     try:
-        response = agent.tasks.run(
-            agent_id="module/" + idp_module,
-            action="get-client-access",
-            data={"domain": config.domain},
-            extra={"isNotificationHidden": True},
-        )
-    except Exception as exc:
+        return gitea_idp_access.client_access(config.domain, idp_module)
+    except gitea_idp_access.AccessError as exc:
+        raise ReconcileError(str(exc)) from None
+
+
+classify_access = gitea_idp_access.classify_access
+
+
+def idp_access_group(config: SsoConfig, idp_module: str) -> str:
+    """The LDAP group of the IdP policy, only if it is the expected one."""
+
+    state = idp_client_access(config, idp_module)
+    group = state.get("group")
+    if classify_access(state, config.access_group) != "ok" or not isinstance(group, str) or not group:
         raise ReconcileError(
-            f"The IdP access state could not be read: {type(exc).__name__}."
-        ) from None
-    if response.get("exit_code") != 0:
-        raise ReconcileError("The IdP refused to report the client access state.")
-    output = response.get("output")
-    state = json.loads(output) if isinstance(output, str) else output
-    group = state.get("group") if isinstance(state, dict) else None
-    if not state.get("enforced") or not isinstance(group, str) or not group:
-        raise ReconcileError(
-            "The IdP client has no active access group; no account was changed."
+            "The IdP client has no active access group "
+            f"{config.access_group!r}; no account was changed."
         )
     return group
 

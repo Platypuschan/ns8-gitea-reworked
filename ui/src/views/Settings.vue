@@ -77,7 +77,9 @@
                       v-model="mode"
                       :value="m"
                       :label="$t(`settings.mode_${m}`)"
-                      :disabled="loading.getConfiguration || loading.configureModule"
+                      :disabled="
+                        loading.getConfiguration || loading.configureModule
+                      "
                       :ref="m === 'sso' ? 'mode' : undefined"
                     ></cv-radio-button>
                     <p :key="m + '-help'" class="setup-help">
@@ -108,13 +110,24 @@
                 :showCloseButton="false"
               />
             </div>
-            <div v-if="mode === 'sso' || mode === 'ad'" class="directory-settings">
+            <div
+              v-if="mode === 'sso' || mode === 'ad'"
+              class="directory-settings"
+            >
               <h3>
-                {{ $t(mode === "sso" ? "settings.sso_title" : "settings.ad_title") }}
+                {{
+                  $t(
+                    mode === "sso" ? "settings.sso_title" : "settings.ad_title"
+                  )
+                }}
               </h3>
               <p class="section-description">
                 {{
-                  $t(mode === "sso" ? "settings.sso_description" : "settings.ad_description")
+                  $t(
+                    mode === "sso"
+                      ? "settings.sso_description"
+                      : "settings.ad_description"
+                  )
                 }}
               </p>
               <NsInlineNotification
@@ -150,44 +163,64 @@
                   v-model.trim="adUserGroup"
                   class="mg-bottom"
                   :invalid-message="$t(error.ad_user_group)"
-                  :disabled="loading.getConfiguration || loading.configureModule"
+                  :disabled="
+                    loading.getConfiguration || loading.configureModule
+                  "
                   ref="ad_user_group"
                 >
                 </cv-text-input>
-                <p class="field-help">{{ $t("settings.ad_user_group_help") }}</p>
+                <p class="field-help">
+                  {{ $t("settings.ad_user_group_help") }}
+                </p>
                 <cv-text-input
                   :label="$t('settings.ad_admin_group')"
                   placeholder="gitea-admin"
                   v-model.trim="adAdminGroup"
                   class="mg-bottom"
                   :invalid-message="$t(error.ad_admin_group)"
-                  :disabled="loading.getConfiguration || loading.configureModule"
+                  :disabled="
+                    loading.getConfiguration || loading.configureModule
+                  "
                   ref="ad_admin_group"
                 >
                 </cv-text-input>
-                <p class="field-help">{{ $t("settings.ad_admin_group_help") }}</p>
+                <p class="field-help">
+                  {{ $t("settings.ad_admin_group_help") }}
+                </p>
                 <cv-text-input
                   :label="$t('settings.ad_user_search_base')"
                   :placeholder="$t('settings.ad_user_search_base_placeholder')"
                   v-model.trim="adUserSearchBase"
                   class="mg-bottom"
                   :invalid-message="$t(error.ad_user_search_base)"
-                  :disabled="loading.getConfiguration || loading.configureModule"
+                  :disabled="
+                    loading.getConfiguration || loading.configureModule
+                  "
                   ref="ad_user_search_base"
                 >
                 </cv-text-input>
-                <p class="field-help">{{ $t("settings.ad_user_search_base_help") }}</p>
+                <p class="field-help">
+                  {{ $t("settings.ad_user_search_base_help") }}
+                </p>
                 <cv-toggle
                   value="adNestedGroups"
                   :label="$t('settings.ad_nested_groups')"
                   v-model="adNestedGroups"
-                  :disabled="loading.getConfiguration || loading.configureModule"
+                  :disabled="
+                    loading.getConfiguration || loading.configureModule
+                  "
                   class="mg-bottom"
                 >
-                  <template slot="text-left">{{ $t("settings.disabled") }}</template>
-                  <template slot="text-right">{{ $t("settings.enabled") }}</template>
+                  <template slot="text-left">{{
+                    $t("settings.disabled")
+                  }}</template>
+                  <template slot="text-right">{{
+                    $t("settings.enabled")
+                  }}</template>
                 </cv-toggle>
-                <p class="field-help">{{ $t("settings.ad_nested_groups_help") }}</p>
+                <p class="field-help">
+                  {{ $t("settings.ad_nested_groups_help") }}
+                </p>
               </template>
               <template v-else>
                 <p v-if="modeState === 'sso'" class="field-help">
@@ -198,24 +231,69 @@
                   }}
                 </p>
                 <cv-text-input
+                  :label="$t('settings.sso_access_group')"
+                  placeholder="services_gitea"
+                  v-model.trim="ssoAccessGroup"
+                  class="mg-bottom"
+                  :invalid-message="$t(error.sso_access_group)"
+                  :disabled="
+                    loading.getConfiguration ||
+                    loading.configureModule ||
+                    modeState !== 'pending'
+                  "
+                  ref="sso_access_group"
+                >
+                </cv-text-input>
+                <p class="field-help">
+                  {{ $t("settings.sso_access_group_help") }}
+                </p>
+                <NsInlineNotification
+                  v-if="modeState === 'sso' && ssoAccess.state !== 'ok'"
+                  :kind="ssoAccess.state === 'unknown' ? 'info' : 'warning'"
+                  :title="
+                    $t('settings.sso_access_' + ssoAccess.state + '_title')
+                  "
+                  :description="
+                    $t('settings.sso_access_' + ssoAccess.state, {
+                      group: ssoAccessGroup,
+                      client: ssoAccess.client_id,
+                    })
+                  "
+                  :showCloseButton="false"
+                  class="mg-bottom"
+                />
+                <p v-else-if="modeState === 'sso'" class="field-help">
+                  {{ $t("settings.sso_access_ok", { group: ssoAccessGroup }) }}
+                </p>
+                <cv-text-input
                   :label="$t('settings.sso_admin_group')"
                   placeholder="gitea-admin"
                   v-model.trim="ssoAdminGroup"
                   class="mg-bottom"
-                  :disabled="loading.getConfiguration || loading.configureModule"
+                  :disabled="
+                    loading.getConfiguration || loading.configureModule
+                  "
                 >
                 </cv-text-input>
-                <p class="field-help">{{ $t("settings.sso_admin_group_help") }}</p>
+                <p class="field-help">
+                  {{ $t("settings.sso_admin_group_help") }}
+                </p>
                 <p class="field-help">{{ $t("settings.sso_group_help") }}</p>
                 <cv-toggle
                   value="ssoAutoRegistration"
                   :label="$t('settings.sso_auto_registration')"
                   v-model="isSsoAutoRegistrationEnabled"
-                  :disabled="loading.getConfiguration || loading.configureModule"
+                  :disabled="
+                    loading.getConfiguration || loading.configureModule
+                  "
                   class="mg-bottom"
                 >
-                  <template slot="text-left">{{ $t("settings.disabled") }}</template>
-                  <template slot="text-right">{{ $t("settings.enabled") }}</template>
+                  <template slot="text-left">{{
+                    $t("settings.disabled")
+                  }}</template>
+                  <template slot="text-right">{{
+                    $t("settings.enabled")
+                  }}</template>
                 </cv-toggle>
               </template>
             </div>
@@ -477,6 +555,8 @@ export default {
       isSmarthostMailEnabled: false,
       isSsoAutoRegistrationEnabled: false,
       ssoAdminGroup: "",
+      ssoAccessGroup: "services_gitea",
+      ssoAccess: { state: "none", group: "", client_id: "" },
       idpModule: "",
       allDomains: [],
       isSmarthostAvailable: false,
@@ -598,6 +678,10 @@ export default {
       this.isSmarthostMailEnabled = config.smarthost_mail;
       this.isSsoAutoRegistrationEnabled = config.sso_auto_registration;
       this.ssoAdminGroup = config.sso_admin_group;
+      this.ssoAccessGroup =
+        config.sso_access_group ||
+        (config.mode === "pending" ? "services_gitea" : "");
+      this.ssoAccess = config.sso_access;
       this.idpModule = config.idp_module;
       this.isSmarthostAvailable = config.smarthost_available;
       this.sshPort = config.ssh_port;
@@ -774,6 +858,7 @@ export default {
       }
       if (this.mode === "sso") {
         data.sso_admin_group = this.ssoAdminGroup;
+        data.sso_access_group = this.ssoAccessGroup;
         data.sso_auto_registration = this.isSsoAutoRegistrationEnabled;
       }
       if (this.mode === "ad") {

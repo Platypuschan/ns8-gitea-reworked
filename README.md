@@ -53,6 +53,26 @@ api-cli run module/gitea1/configure-module --data '{
 In `sso` mode a timer runs every minute and locks Gitea accounts whose IdP
 access has been withdrawn.
 
+### Access group in the IdP (sso mode)
+
+The IdP only lets a user sign in to a client once an administrator has
+restricted the client to an LDAP group. The module cannot do that itself (its
+IdP role may only register its own client). It declares the group it expects,
+`sso_access_group` (default `services_gitea`, fixed after the first
+configuration, the group must exist in the domain), and shows the state on the
+settings page:
+
+- `ok`: the IdP enforces the expected group.
+- `pending`: no group is assigned yet and nobody can sign in. In the IdP module
+  open the Access page, or run
+  `api-cli run module/idp-reworked1/alter-realm-client --data '{"domain":"ad.example.org","client_id":"gitea1","access_group":"services_gitea"}'`.
+- `mismatch`: the IdP restricts the client to another group; nobody can sign in
+  until the expected group is set.
+
+Instances of earlier versions keep the group the IdP already enforces.
+The timer that locks accounts refuses to act if the IdP group is not the
+expected one.
+
 ## Git over SSH
 
 The pod uses Podman's default rootless network (pasta), which keeps the client

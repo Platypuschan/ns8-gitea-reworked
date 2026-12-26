@@ -92,7 +92,18 @@
     "domain_placeholder": "Kontodomäne auswählen",
     "domain_locked_help": "Die Domäne wird einmalig zusammen mit dem Modus gewählt und bleibt an dieses Modul gebunden.",
     "sso_idp_found": "OIDC-Anbieter gefunden: {module}",
-    "sso_idp_missing": "Im Cluster wurde kein eindeutiger OIDC-Anbieter (idp-reworked) gefunden. Installiere ihn vor dem Speichern."
+    "sso_idp_missing": "Im Cluster wurde kein eindeutiger OIDC-Anbieter (idp-reworked) gefunden. Installiere ihn vor dem Speichern.",
+    "sso_access_group": "Zugriffsgruppe im IdP",
+    "sso_access_group_help": "LDAP-Gruppe der Kontodomäne, deren Mitglieder sich anmelden dürfen. Sie muss existieren. Das Modul nennt sie, ein IdP-Administrator weist sie diesem Client auf der Zugriffsseite des IdP zu. Nach der ersten Konfiguration fest.",
+    "sso_access_ok": "Der IdP erzwingt die Zugriffsgruppe {group}.",
+    "sso_access_pending_title": "Zugriffsgruppe im IdP zuweisen",
+    "sso_access_pending": "Noch kann sich niemand anmelden. Öffne im IdP-Modul die Zugriffsseite (oder führe alter-realm-client aus) und beschränke den Client {client} auf die Gruppe {group}.",
+    "sso_access_mismatch_title": "Falsche Zugriffsgruppe im IdP",
+    "sso_access_mismatch": "Der IdP beschränkt den Client {client} auf eine andere Gruppe. Setze die Gruppe {group} auf der Zugriffsseite des IdP; bis dahin kann sich niemand anmelden.",
+    "sso_access_broken_title": "Zugriffsrichtlinie im IdP unvollständig",
+    "sso_access_broken": "Wende die Gruppe {group} für den Client {client} auf der Zugriffsseite des IdP erneut an.",
+    "sso_access_unknown_title": "Zugriffsstatus unbekannt",
+    "sso_access_unknown": "Der Zugriffsstatus des IdP konnte nicht gelesen werden."
   },
   "common": {
     "required": "erforderlich",

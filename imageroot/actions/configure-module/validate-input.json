@@ -12,7 +12,8 @@
             "domain": "ad.domain.org",
             "sso_admin_group": "gitea-admin",
             "sso_auto_registration": false,
-            "smarthost_mail": true
+            "smarthost_mail": true,
+            "sso_access_group": "services_gitea"
         },
         {
             "host": "gitea.domain.org",
@@ -123,6 +124,13 @@
             "type": "boolean",
             "title": "Accept nested AD group membership",
             "default": false
+        },
+        "sso_access_group": {
+            "type": "string",
+            "title": "Access group of the IdP",
+            "description": "LDAP group that must exist in the domain (sso mode, default services_gitea). The module declares it; an IdP administrator assigns it to the client on the IdP access page. Fixed after the first configuration.",
+            "maxLength": 128,
+            "default": "services_gitea"
         }
     },
     "allOf": [
