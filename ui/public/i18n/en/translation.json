@@ -105,7 +105,7 @@
     "sso_idp_found": "OIDC provider found: {module}",
     "sso_idp_missing": "No single OIDC provider (idp-reworked) was found in the cluster. Install it before saving.",
     "sso_access_group": "Access group of the IdP",
-    "sso_access_group_help": "LDAP group of the account domain whose members may sign in. It must exist. The module declares it; an IdP administrator assigns it to this client on the IdP access page. Fixed after the first configuration.",
+    "sso_access_group_help": "LDAP group of the account domain whose members may sign in. It must exist. The module declares it; an IdP administrator assigns it to this client on the IdP access page. Changing it requires the IdP administrator to assign the new group.",
     "sso_access_ok": "The IdP enforces the access group {group}.",
     "sso_access_pending_title": "Assign the access group in the IdP",
     "sso_access_pending": "Nobody can sign in yet. In the IdP module open the Access page (or run alter-realm-client) and restrict the client {client} to the group {group}.",

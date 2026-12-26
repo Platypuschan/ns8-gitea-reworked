@@ -94,7 +94,7 @@
     "sso_idp_found": "OIDC-Anbieter gefunden: {module}",
     "sso_idp_missing": "Im Cluster wurde kein eindeutiger OIDC-Anbieter (idp-reworked) gefunden. Installiere ihn vor dem Speichern.",
     "sso_access_group": "Zugriffsgruppe im IdP",
-    "sso_access_group_help": "LDAP-Gruppe der Kontodomäne, deren Mitglieder sich anmelden dürfen. Sie muss existieren. Das Modul nennt sie, ein IdP-Administrator weist sie diesem Client auf der Zugriffsseite des IdP zu. Nach der ersten Konfiguration fest.",
+    "sso_access_group_help": "LDAP-Gruppe der Kontodomäne, deren Mitglieder sich anmelden dürfen. Sie muss existieren. Das Modul nennt sie, ein IdP-Administrator weist sie diesem Client auf der Zugriffsseite des IdP zu. Bei einer Änderung muss der IdP-Administrator die neue Gruppe zuweisen.",
     "sso_access_ok": "Der IdP erzwingt die Zugriffsgruppe {group}.",
     "sso_access_pending_title": "Zugriffsgruppe im IdP zuweisen",
     "sso_access_pending": "Noch kann sich niemand anmelden. Öffne im IdP-Modul die Zugriffsseite (oder führe alter-realm-client aus) und beschränke den Client {client} auf die Gruppe {group}.",

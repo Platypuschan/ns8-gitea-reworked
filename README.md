@@ -58,8 +58,8 @@ access has been withdrawn.
 The IdP only lets a user sign in to a client once an administrator has
 restricted the client to an LDAP group. The module cannot do that itself (its
 IdP role may only register its own client). It declares the group it expects,
-`sso_access_group` (default `services_gitea`, fixed after the first
-configuration, the group must exist in the domain), and shows the state on the
+`sso_access_group` (default `services_gitea`; the group must exist in the
+domain; changing it needs the IdP administrator to assign the new group), and shows the state on the
 settings page:
 
 - `ok`: the IdP enforces the expected group.

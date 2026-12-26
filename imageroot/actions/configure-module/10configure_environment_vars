@@ -168,11 +168,6 @@ if mode == "sso":
         not access_group or re.fullmatch(r"[A-Za-z0-9_ .-]{1,128}", access_group),
         "The SSO access group name is invalid (direct group name only).",
     )
-    stored_group = sso.get("GITEA_SSO_ACCESS_GROUP", "").strip()
-    agent.assert_exp(
-        not stored_group or access_group == stored_group,
-        "The SSO access group is fixed after the first configuration.",
-    )
     if "sso_auto_registration" in data:
         sso_auto_registration = bool(data["sso_auto_registration"])
     agent.assert_exp(domain, "An account domain is required for the sso mode.")

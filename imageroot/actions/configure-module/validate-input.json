@@ -128,7 +128,7 @@
         "sso_access_group": {
             "type": "string",
             "title": "Access group of the IdP",
-            "description": "LDAP group that must exist in the domain (sso mode, default services_gitea). The module declares it; an IdP administrator assigns it to the client on the IdP access page. Fixed after the first configuration.",
+            "description": "LDAP group that must exist in the domain (sso mode, default services_gitea). The module declares it; an IdP administrator assigns it to the client on the IdP access page.",
             "maxLength": 128,
             "default": "services_gitea"
         }
