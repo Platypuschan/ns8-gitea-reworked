@@ -265,7 +265,12 @@ class NetworkContractTests(unittest.TestCase):
     def test_image_labels(self):
         build = (ROOT / "build-images.sh").read_text()
         self.assertIn("org.nethserver.min-core=3.26.2", build)
-        self.assertRegex(build, r'postgres_image="docker.io/library/postgres:\d+\.\d+-alpine\d')
+        # NS8 derives POSTGRES_IMAGE (used by postgresql-app.service) from the last path segment
+        self.assertRegex(build, r'postgres_image="ghcr.io/platypuschan/gitea-reworked-runtime/postgres@sha256:[0-9a-f]{64}"')
+        recipe = (ROOT / "runtime/postgres/Containerfile").read_text()
+        self.assertRegex(recipe, r'(?m)^FROM docker.io/library/postgres:\d+\.\d+-alpine\d')
+        self.assertIn("apk upgrade --no-cache", recipe)
+        self.assertIn("RUN rm /usr/local/bin/gosu", recipe)
         self.assertRegex(build, r'gitea_image="docker.gitea.com/gitea:\d+\.\d+\.\d+"')
 
     def test_timer_runs_every_minute(self):
