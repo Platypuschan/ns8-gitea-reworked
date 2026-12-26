@@ -1,0 +1,8 @@
+# PostgreSQL runtime with the current Alpine security updates. The upstream image
+# ships older busybox/ssl_client builds and a gosu binary built with an outdated
+# Go standard library. su-exec (same command line) replaces gosu; gosu is removed
+# in its own layer so image scanners do not report the shadowed binary.
+FROM docker.io/library/postgres:15.20-alpine3.25
+RUN apk upgrade --no-cache && apk add --no-cache su-exec
+RUN rm /usr/local/bin/gosu
+RUN ln -s /sbin/su-exec /usr/local/bin/gosu
