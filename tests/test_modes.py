@@ -154,6 +154,29 @@ class ModeTests(unittest.TestCase):
         self.assertEqual(setup["GITEA_SSO_AUTO_REGISTRATION"], "true")
         self.assertEqual(agent.files["gitea-sso.env"]["GITEA_SSO_ADMIN_GROUP"], "gitea-admin")
 
+    def test_sso_access_group_defaults_is_validated_and_fixed(self):
+        agent = ModeAgent()
+        configure(agent, {"mode": "sso", "domain": "ad.example.test"})
+        self.assertEqual(agent.files["gitea-sso.env"]["GITEA_SSO_ACCESS_GROUP"], "services_gitea")
+        configure(agent, {"sso_access_group": "services_gitea"})
+        with self.assertRaisesRegex(AssertionError, "fixed"):
+            configure(agent, {"sso_access_group": "other"})
+        # Restore and clone requests omit it and keep it.
+        configure(agent, {})
+        self.assertEqual(agent.files["gitea-sso.env"]["GITEA_SSO_ACCESS_GROUP"], "services_gitea")
+        with self.assertRaisesRegex(AssertionError, "invalid"):
+            configure(ModeAgent(), {"mode": "sso", "domain": "a.test", "sso_access_group": "a/b"})
+        agent = ModeAgent()
+        configure(agent, {"mode": "sso", "domain": "a.test", "sso_access_group": "gitea_users"})
+        self.assertEqual(agent.files["gitea-sso.env"]["GITEA_SSO_ACCESS_GROUP"], "gitea_users")
+
+    def test_a_legacy_instance_never_gets_the_default_group_by_saving(self):
+        agent = ModeAgent()
+        configure(agent, {"mode": "sso", "domain": "ad.example.test"})
+        agent.files["gitea-sso.env"]["GITEA_SSO_ACCESS_GROUP"] = ""  # stored by 0.5.x
+        configure(agent, {"domain": "ad.example.test", "sso_access_group": ""})
+        self.assertEqual(agent.files["gitea-sso.env"]["GITEA_SSO_ACCESS_GROUP"], "")
+
     def test_sso_admin_group_name_is_validated(self):
         with self.assertRaisesRegex(AssertionError, "administrator group name is invalid"):
             configure(

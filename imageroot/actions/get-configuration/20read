@@ -52,6 +52,27 @@ def idp_module():
     return ids[0] if len(ids) == 1 else ""
 
 
+def sso_access():
+    """Live state of the IdP policy; never fails the settings page."""
+    result = {"state": "none", "group": sso.get("GITEA_SSO_ACCESS_GROUP", "").strip()}
+    if mode != "sso":
+        return result
+    import gitea_idp_access
+
+    result["state"] = "unknown"
+    module = idp_module()
+    if not module:
+        return result
+    try:
+        expected = result["group"] or gitea_idp_access.DEFAULT_ACCESS_GROUP
+        state = gitea_idp_access.client_access(sso.get("GITEA_SSO_DOMAIN", "").strip(), module)
+        result["state"] = gitea_idp_access.classify_access(state, expected)
+        result["client_id"] = os.environ.get("MODULE_ID", "")
+    except Exception:
+        pass
+    return result
+
+
 domain = ad.get("GITEA_AUTH_DOMAIN", "") if mode == "ad" else sso.get("GITEA_SSO_DOMAIN", "")
 configuration = {
     "host": os.environ.get("TRAEFIK_HOST", ""),
@@ -66,6 +87,8 @@ configuration = {
     "sso_admin_group": sso.get("GITEA_SSO_ADMIN_GROUP", "").strip(),
     "sso_auto_registration": parse_bool(mode_env.get("GITEA_SSO_AUTO_REGISTRATION", "false")),
     "idp_module": idp_module(),
+    "sso_access_group": sso.get("GITEA_SSO_ACCESS_GROUP", "").strip(),
+    "sso_access": sso_access(),
     "ad_user_group": ad.get("GITEA_AUTH_USER_GROUP", "gitea-user").strip(),
     "ad_admin_group": ad.get("GITEA_AUTH_ADMIN_GROUP", "gitea-admin").strip(),
     "ad_user_search_base": ad.get("GITEA_AUTH_USER_SEARCH_BASE", "").strip(),

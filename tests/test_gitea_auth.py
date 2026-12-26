@@ -458,6 +458,57 @@ class SsoRegistrationTests(unittest.TestCase):
         self.assertEqual(calls[0]["agent_id"], "module/idp-reworked1")
 
 
+class AccessGroupTests(unittest.TestCase):
+    ENFORCED = {"enforced": True, "group": "services_gitea", "issues": [], "policy_consumer_bound": True}
+
+    def test_the_expected_group_is_declared_at_registration(self):
+        calls = []
+        tasks = types.ModuleType("agent.tasks")
+        tasks.run = lambda **kw: calls.append(kw) or {"exit_code": 0, "output": json.dumps(REGISTRATION)}
+        agent_module = types.ModuleType("agent")
+        agent_module.tasks = tasks
+        config = gitea_auth.SsoConfig("ad.example.test", "", "", "services_gitea")
+        with mock.patch.dict(sys.modules, {"agent": agent_module, "agent.tasks": tasks}):
+            gitea_auth.register_sso_client(config, "git.example.test", "idp-reworked1")
+        self.assertEqual(calls[0]["data"]["expected_access_group"], "services_gitea")
+        self.assertIs(calls[0]["data"]["access_required"], True)
+
+    def test_states_are_classified(self):
+        c = gitea_auth.classify_access
+        self.assertEqual(c(self.ENFORCED, "services_gitea"), "ok")
+        self.assertEqual(c({"enforced": False, "group": None, "issues": ["required_policy_missing"]}, "services_gitea"), "pending")
+        self.assertEqual(c(self.ENFORCED, "other"), "mismatch")
+        self.assertEqual(c({"enforced": False, "group": "g", "issues": ["expected_group_mismatch"]}, "g"), "mismatch")
+        self.assertEqual(c({"enforced": False, "group": "g", "issues": ["group_not_found"]}, "g"), "broken")
+
+    def test_revocation_refuses_a_group_that_is_not_the_expected_one(self):
+        config = gitea_auth.SsoConfig("ad.example.test", "", "", "services_gitea")
+        for state in (
+            {"enforced": True, "group": "everyone", "issues": []},
+            {"enforced": False, "group": None, "issues": ["required_policy_missing"]},
+        ):
+            with self.subTest(state=state), mock.patch.object(gitea_auth, "idp_client_access", return_value=state):
+                with self.assertRaisesRegex(gitea_auth.ReconcileError, "no active access group"):
+                    gitea_auth.idp_access_group(config, "idp-reworked1")
+        with mock.patch.object(gitea_auth, "idp_client_access", return_value=self.ENFORCED):
+            self.assertEqual(gitea_auth.idp_access_group(config, "idp-reworked1"), "services_gitea")
+
+    def test_instances_of_earlier_versions_keep_the_group_the_idp_enforces(self):
+        written = []
+        legacy = gitea_auth.SsoConfig("ad.example.test", "fp")
+        with mock.patch.object(gitea_auth, "write_sso_applied", side_effect=lambda c, a: written.append(c)):
+            with mock.patch.object(gitea_auth, "idp_client_access", return_value={"enforced": True, "group": "custom_gitea", "issues": []}):
+                self.assertEqual(gitea_auth.adopt_access_group(legacy, "idp1").access_group, "custom_gitea")
+            with mock.patch.object(gitea_auth, "idp_client_access", return_value={"enforced": False, "group": None, "issues": ["required_policy_missing"]}):
+                self.assertEqual(gitea_auth.adopt_access_group(legacy, "idp1").access_group, "services_gitea")
+            with mock.patch.object(gitea_auth, "idp_client_access", side_effect=gitea_auth.ReconcileError("x")):
+                self.assertEqual(gitea_auth.adopt_access_group(legacy, "idp1").access_group, "services_gitea")
+            # A stored group is never replaced.
+            stored = gitea_auth.SsoConfig("ad.example.test", "fp", "", "mine")
+            self.assertIs(gitea_auth.adopt_access_group(stored, "idp1"), stored)
+        self.assertEqual(len(written), 3)
+
+
 class IdpDiscoveryTests(unittest.TestCase):
     def discover(self, providers):
         fake = types.ModuleType("agent")
@@ -486,6 +537,7 @@ class SsoReconcileTests(unittest.TestCase):
         config = config or gitea_auth.SsoConfig(domain="ad.example.test", applied=applied)
         patches = [
             mock.patch.object(gitea_auth, "discover_idp", return_value="idp-reworked1"),
+            mock.patch.object(gitea_auth, "adopt_access_group", side_effect=lambda c, m: c),
             mock.patch.object(gitea_auth, "read_sso_config", return_value=config),
             mock.patch.object(gitea_auth, "list_auth_sources", side_effect=sources),
             mock.patch.object(gitea_auth, "application_host", return_value="git.example.test"),
@@ -497,7 +549,7 @@ class SsoReconcileTests(unittest.TestCase):
         mocks = [patch.start() for patch in patches]
         self.addCleanup(mock.patch.stopall)
         gitea_auth.reconcile_sso()
-        return dict(zip(["idp", "read", "list", "host", "register", "run", "restart", "write"], mocks))
+        return dict(zip(["idp", "adopt", "read", "list", "host", "register", "run", "restart", "write"], mocks))
 
     def reconcile_with(self, config, *, sources):
         mock.patch.stopall()
