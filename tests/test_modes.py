@@ -160,21 +160,18 @@ class ModeTests(unittest.TestCase):
         self.assertEqual(setup["GITEA_SSO_AUTO_REGISTRATION"], "true")
         self.assertEqual(agent.files["gitea-sso.env"]["GITEA_SSO_ADMIN_GROUP"], "gitea-admin")
 
-    def test_sso_access_group_defaults_is_validated_and_fixed(self):
+    def test_sso_access_group_defaults_is_validated_and_can_be_corrected(self):
         agent = ModeAgent()
         configure(agent, {"mode": "sso", "domain": "ad.example.test"})
         self.assertEqual(agent.files["gitea-sso.env"]["GITEA_SSO_ACCESS_GROUP"], "services_gitea")
-        configure(agent, {"sso_access_group": "services_gitea"})
-        with self.assertRaisesRegex(AssertionError, "fixed"):
-            configure(agent, {"sso_access_group": "other"})
+        # A typo of the first configuration must stay correctable.
+        configure(agent, {"sso_access_group": "gitea_users"})
+        self.assertEqual(agent.files["gitea-sso.env"]["GITEA_SSO_ACCESS_GROUP"], "gitea_users")
         # Restore and clone requests omit it and keep it.
         configure(agent, {})
-        self.assertEqual(agent.files["gitea-sso.env"]["GITEA_SSO_ACCESS_GROUP"], "services_gitea")
+        self.assertEqual(agent.files["gitea-sso.env"]["GITEA_SSO_ACCESS_GROUP"], "gitea_users")
         with self.assertRaisesRegex(AssertionError, "invalid"):
             configure(ModeAgent(), {"mode": "sso", "domain": "a.test", "sso_access_group": "a/b"})
-        agent = ModeAgent()
-        configure(agent, {"mode": "sso", "domain": "a.test", "sso_access_group": "gitea_users"})
-        self.assertEqual(agent.files["gitea-sso.env"]["GITEA_SSO_ACCESS_GROUP"], "gitea_users")
 
     def test_a_legacy_instance_never_gets_the_default_group_by_saving(self):
         agent = ModeAgent()

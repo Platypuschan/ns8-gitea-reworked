@@ -33,6 +33,9 @@ not possible, and requests that name another mode are rejected.
   Requires `domain`; optional `ad_user_group`, `ad_admin_group`,
   `ad_user_search_base`, `ad_nested_groups`. Gitea synchronizes the users
   every five minutes and deactivates those who left the group.
+  Every user, administrators included, must be a member of the user group
+  (`gitea-user`); membership in the admin group (`gitea-admin`) additionally
+  grants Gitea administrator rights. Disabled AD accounts are rejected.
 - `local`: Gitea users are created in Gitea. No directory is needed.
 - `manual`: Gitea's own web installer. The module manages neither login nor
   mail. Open Gitea immediately after saving and finish the installation.
@@ -58,8 +61,8 @@ access has been withdrawn.
 The IdP only lets a user sign in to a client once an administrator has
 restricted the client to an LDAP group. The module cannot do that itself (its
 IdP role may only register its own client). It declares the group it expects,
-`sso_access_group` (default `services_gitea`, fixed after the first
-configuration, the group must exist in the domain), and shows the state on the
+`sso_access_group` (default `services_gitea`; the group must exist in the
+domain; changing it needs the IdP administrator to assign the new group), and shows the state on the
 settings page:
 
 - `ok`: the IdP enforces the expected group.
