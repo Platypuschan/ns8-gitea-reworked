@@ -7,21 +7,35 @@
   "packageRules": [
     {
       "description": "The UI is a Vue 2.7 app: vue-i18n 9+ requires Vue 3, so the major bump (and its security PR) cannot be applied here. CVE-2026-144409 needs an attacker-chosen locale passed to merge*/set* methods; this UI only passes the first two characters of navigator.language to setLocaleMessage. Revisit with the Vue 3 migration",
-      "matchPackageNames": ["vue-i18n"],
-      "matchUpdateTypes": ["major"],
+      "matchPackageNames": [
+        "vue-i18n"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
       "enabled": false
     },
     {
       "description": "Hosted runners stay on ubuntu-24.04 across the NS8 module repos (shared release contract); move all repos together, then drop this rule",
-      "matchManagers": ["github-actions"],
-      "matchDepTypes": ["github-runner"],
-      "matchPackageNames": ["ubuntu"],
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDepTypes": [
+        "github-runner"
+      ],
+      "matchPackageNames": [
+        "ubuntu"
+      ],
       "allowedVersions": "<26"
     },
     {
       "description": "NethServer/ns8-github-actions publishes v1 as a branch, not a tag: pin the workflow commit and look up the new digest as a git ref (otherwise: 'Could not determine new digest for update')",
-      "matchManagers": ["github-actions"],
-      "matchPackageNames": ["NethServer/ns8-github-actions"],
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchPackageNames": [
+        "NethServer/ns8-github-actions"
+      ],
       "overrideDatasource": "git-refs",
       "overridePackageName": "https://github.com/NethServer/ns8-github-actions"
     },
@@ -181,6 +195,16 @@
       ],
       "dependencyDashboardApproval": true,
       "automerge": false
+    },
+    {
+      "description": "Base images of the own runtime images are pinned by digest: Renovate then reports every new build of the base tag (security updates) as a pull request",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchFileNames": [
+        "runtime/**"
+      ],
+      "pinDigests": true
     }
   ],
   "customManagers": [
