@@ -45,7 +45,8 @@
         "docker"
       ],
       "matchDepNames": [
-        "postgres"
+        "postgres",
+        "docker.io/library/postgres"
       ],
       "matchUpdateTypes": [
         "major"
@@ -78,7 +79,8 @@
       "matchDepNames": [
         "docker.gitea.com/gitea",
         "postgres",
-        "node"
+        "node",
+        "docker.io/library/postgres"
       ],
       "bumpVersions": [
         {
