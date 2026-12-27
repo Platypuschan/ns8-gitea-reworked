@@ -108,7 +108,7 @@ is compared with the object GUID of the current directory members. Consequences:
   whose last sign-in carried the administrator group claim (so a removal before the
   timer's first observation, or right after an upgrade, is covered)
   once their identity has left that group (existing sessions and tokens lose the
-  rights immediately). Administrators made by hand are never demoted; an empty
+  rights immediately). Administrators made by hand (never seen in the group, no group claim at their last sign-in) are never demoted; an empty
   administrator group disables this.
 - Account linking stays `auto`: a second subject with the same e-mail address or
   name as an existing account is linked to it by Gitea itself. Verified on a real
