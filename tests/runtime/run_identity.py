@@ -37,7 +37,7 @@ USERS = [
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--tree', default=str(HERE.parents[1])); a = ap.parse_args()
-    tree = pathlib.Path(a.tree)
+    tree = pathlib.Path(a.tree).resolve()
     ga = load_auth(tree)
     new_code = hasattr(ga, 'linked_sso_accounts')
     s = Stack('ident'); s.preflight()
@@ -120,6 +120,38 @@ def main():
         directory['services_gitea'].add('carol')
         run_revoke()
         s.check(locked('carol'), 'administrator lock of a member is kept (not owned by the module)')
+        s.sql("update \"user\" set prohibit_login=false where name='carol'")
+
+        # --- backup selection and fresh restore of the lock ledger (restic) --------
+        directory['services_gitea'].discard('bob')
+        run_revoke()
+        s.check(locked('bob'), 'bob revoked and locked by the module before the backup')
+        module = pathlib.Path(tempfile.mkdtemp(prefix='gitea-rt-module-', dir=os.environ.get('TMPDIR')))
+        (module / 'state').mkdir()
+        for f in workdir.iterdir():
+            if f.is_file(): (module / 'state' / f.name).write_bytes(f.read_bytes())
+        for name in ('database.env', 'gitea-db.env', 'gitea-mode.env', 'gitea-auth.env', 'gitea-sso.env', 'gitea-recovery.env', 'gitea.pg_dump'):
+            (module / 'state' / name).write_text('x')   # neighbours so that only the include list decides
+        (module / 'state' / 'gitea.env').write_text('derived')   # rebuilt by configure: must not be backed up
+        includes = [l.strip() for l in (tree / 'imageroot/etc/state-include.conf').read_text().splitlines() if l.strip() and not l.startswith('#') and l.startswith('state/')]
+        files = sorted(str(f) for f in (module / 'state').iterdir() if any(__import__('fnmatch').fnmatch('state/' + f.name, pat) for pat in includes))
+        restic = os.path.expanduser('~/.venvs/tools/bin/restic'); repo = module / 'repo'
+        renv = dict(os.environ, RESTIC_PASSWORD='fx', RESTIC_REPOSITORY=str(repo))
+        subprocess.run([restic, 'init', '-q'], env=renv, check=True)
+        (module / 'files.txt').write_text('\n'.join(files) + '\n')
+        subprocess.run([restic, 'backup', '-q', '--files-from', str(module / 'files.txt')], env=renv, check=True)
+        listing = subprocess.run([restic, 'ls', 'latest'], env=renv, capture_output=True, text=True).stdout
+        s.check('gitea-sso-locks.json' in listing and 'gitea.env' not in listing.replace('gitea-sso', ''), 'actual backup selection (restic snapshot of the state-include list) contains the lock ledger and not derived files')
+        fresh = pathlib.Path(tempfile.mkdtemp(prefix='gitea-rt-fresh-', dir=os.environ.get('TMPDIR')))
+        subprocess.run([restic, 'restore', 'latest', '-q', '--target', str(fresh)], env=renv, check=True)
+        restored = list(fresh.rglob('gitea-sso-locks.json'))
+        for f in workdir.glob('gitea-sso-locks.json*'): f.unlink()   # fresh module state: nothing but the restored files
+        if restored: (workdir / 'gitea-sso-locks.json').write_bytes(restored[0].read_bytes())
+        s.sql("update \"user\" set prohibit_login=true where name='carol'")   # an administrator lock, restored with the database
+        directory['services_gitea'].add('bob'); directory['services_gitea'].add('carol')
+        run_revoke()
+        s.check(not locked('bob'), 'after the fresh restore the returning user is released automatically (restored ownership ledger)')
+        s.check(locked('carol'), 'after the fresh restore the administrator lock is still kept')
         s.sql("update \"user\" set prohibit_login=false where name='carol'")
 
         # --- administrator group removal with existing session and PAT ---------
