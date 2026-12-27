@@ -64,6 +64,8 @@ class Stack:
         self.pod = f'gitea-rt-{tag}'
         self.admin_pw = 'Fx-' + uuid.uuid4().hex
         self.results = []
+        self.pod_args = ()   # extra `podman pod create` arguments (the AD contract run adds a published LDAP port)
+        self.kc_args = ()    # extra Keycloak arguments (the IdP runtime needs --features=scripts)
 
     # --- bookkeeping --------------------------------------------------
     def check(self, ok, msg):
@@ -87,7 +89,7 @@ class Stack:
 
     def up(self, extra_env=None):
         d = self.dir
-        sh('podman', 'pod', 'create', '--name', self.pod, '--publish', f'127.0.0.1:{self.gp}:3000', '--publish', f'127.0.0.1:{self.kp}:{self.kp}')
+        sh('podman', 'pod', 'create', '--name', self.pod, '--publish', f'127.0.0.1:{self.gp}:3000', '--publish', f'127.0.0.1:{self.kp}:{self.kp}', *self.pod_args)
         subprocess.run(['podman', 'run', '-d', '--pod', self.pod, '--name', 'postgresql-app', '--env', 'POSTGRES_USER=gitea', '--env', 'POSTGRES_PASSWORD=fx-db-pass', '--env', 'POSTGRES_DB=gitea', '--env', 'TZ=UTC', PG_IMAGE], check=True, capture_output=True)
         for _ in range(60):
             if sh('podman', 'exec', 'postgresql-app', 'pg_isready', '-U', 'gitea', '-d', 'gitea', '-h', '127.0.0.1').returncode == 0: break
@@ -95,7 +97,7 @@ class Stack:
         (d / 'gitea.env').write_text(''.join(f'{k}={v}\n' for k, v in self.env_for_gitea(extra_env).items()))
         subprocess.run(['podman', 'run', '-d', '--pod', self.pod, '--name', 'gitea-app', '--env-file', str(d / 'gitea.env'), GITEA_IMAGE], check=True, capture_output=True)
         subprocess.run(['podman', 'run', '-d', '--pod', self.pod, '--name', f'kc-{self.tag}', '--env', 'KC_BOOTSTRAP_ADMIN_USERNAME=admin', '--env', 'KC_BOOTSTRAP_ADMIN_PASSWORD=admin-fx',
-                        KC_IMAGE, 'start-dev', f'--http-port={self.kp}', f'--hostname=http://127.0.0.1:{self.kp}', '--hostname-strict=false'], check=True, capture_output=True)
+                        KC_IMAGE, 'start-dev', f'--http-port={self.kp}', f'--hostname=http://127.0.0.1:{self.kp}', '--hostname-strict=false', *self.kc_args], check=True, capture_output=True)
         self.wait_http(f'http://127.0.0.1:{self.gp}/api/healthz', 240)
         self.wait_http(f'http://127.0.0.1:{self.kp}/realms/master/.well-known/openid-configuration', 240)
 
