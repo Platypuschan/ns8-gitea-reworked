@@ -1,24 +1,30 @@
 name: Build the PostgreSQL runtime image
 # Runs after every change of runtime/postgres/ (also a Renovate bump of its base
-# image) and on demand when Alpine publishes security updates; pin the digest
-# printed in the job summary in build-images.sh and raise CATALOG_VERSION.
+# image) and on demand when Alpine publishes security updates. It publishes the
+# image and opens a pull request that pins the new digest in build-images.sh and
+# raises CATALOG_VERSION. The pull request is merged by a person after the tests.
 on:
   workflow_dispatch:
   push:
     branches: [main]
     paths: ['runtime/postgres/**']
 permissions:
-  contents: read
+  contents: write
   packages: write
+  pull-requests: write
+  actions: write
+concurrency:
+  group: postgres-runtime
+  cancel-in-progress: false
 jobs:
   build:
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
       - run: sudo apt-get update && sudo apt-get install -y buildah skopeo
       - name: Build and publish
+        id: image
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -31,4 +37,31 @@ jobs:
           buildah build --layers -t "$base:$tag" -f runtime/postgres/Containerfile runtime/postgres
           buildah push "$base:$tag" "docker://$base:$tag"
           digest="$(skopeo inspect "docker://$base:$tag" --format '{{.Digest}}')"
+          [[ "$digest" == sha256:* ]] || exit 66
           echo "Pin in build-images.sh: $base@$digest" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "reference=$base@$digest" >> "$GITHUB_OUTPUT"
+      - name: Pin the digest in a pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REFERENCE: ${{ steps.image.outputs.reference }}
+        run: |
+          set -Eeuo pipefail
+          current="$(sed -n 's/^postgres_image="\(.*\)"$/\1/p' build-images.sh)"
+          [[ "$current" == ghcr.io/*/gitea-reworked-runtime/postgres@sha256:* ]] || exit 67
+          [[ "$current" != "$REFERENCE" ]] || { echo "Digest already pinned"; exit 0; }
+          branch="automation/postgres-runtime-${GITHUB_RUN_NUMBER}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          sed -i "s#^postgres_image=\".*\"\$#postgres_image=\"$REFERENCE\"#" build-images.sh
+          IFS=. read -r major minor patch < CATALOG_VERSION
+          echo "$major.$minor.$((patch + 1))" > CATALOG_VERSION
+          git commit -am "build: pin the rebuilt PostgreSQL runtime image ($(cat CATALOG_VERSION))"
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title "build: pin the rebuilt PostgreSQL runtime image ($(cat CATALOG_VERSION))" \
+            --body "Automatic pull request of the postgres-runtime workflow: pins ${REFERENCE} and raises CATALOG_VERSION. Merging releases a new catalog version."
+          # Pushes made with the workflow token start no workflows: run the checks explicitly
+          for workflow in validate.yml publish-images.yml renovate-policy.yml; do
+            gh workflow run "$workflow" --ref "$branch" || true
+          done
