@@ -13,10 +13,17 @@ reponame="gitea-reworked"
 
 # Keep runtime images pinned: upgrades are reviewed and tested through Renovate PRs.
 # PostgreSQL: runtime/postgres/Containerfile (upstream image plus Alpine security
-# updates), built by the postgres-runtime workflow and pinned here by digest.
-postgres_image="ghcr.io/platypuschan/gitea-reworked-runtime/postgres@sha256:337b7a49ded8b02401127c5599b4b6707d9179965d505566885f2bc6882b0d79"
+# updates) is built here on every build and published with the module images.
+# The last path segment must stay "postgres": NS8 derives POSTGRES_IMAGE from it.
+postgres_image="${repobase}/gitea-reworked-runtime/postgres:${IMAGETAG:-latest}"
 gitea_image="docker.gitea.com/gitea:28.5.0"
 node_image="docker.io/library/node:26.15.1-slim"
+
+echo "Building the PostgreSQL runtime image..."
+buildah build --force-rm --layers --jobs=0 \
+    --file runtime/postgres/Containerfile \
+    --tag "${repobase}/gitea-reworked-runtime/postgres" \
+    runtime/postgres
 
 container="$(buildah from scratch)"
 nodebuilder=""
@@ -59,6 +66,7 @@ buildah config --entrypoint=/ \
 
 buildah commit "${container}" "${repobase}/${reponame}"
 images+=("${repobase}/${reponame}")
+images+=("${repobase}/gitea-reworked-runtime/postgres")
 
 if [[ -n "${CI:-}" ]]; then
     printf "images=%s\n" "${images[*],,}" >>"${GITHUB_OUTPUT}"

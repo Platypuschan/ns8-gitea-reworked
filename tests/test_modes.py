@@ -266,7 +266,9 @@ class NetworkContractTests(unittest.TestCase):
         build = (ROOT / "build-images.sh").read_text()
         self.assertIn("org.nethserver.min-core=3.26.2", build)
         # NS8 derives POSTGRES_IMAGE (used by postgresql-app.service) from the last path segment
-        self.assertRegex(build, r'postgres_image="ghcr.io/platypuschan/gitea-reworked-runtime/postgres@sha256:[0-9a-f]{64}"')
+        self.assertIn('postgres_image="${repobase}/gitea-reworked-runtime/postgres:${IMAGETAG:-latest}"', build)
+        self.assertIn('--file runtime/postgres/Containerfile', build)
+        self.assertIn('images+=("${repobase}/gitea-reworked-runtime/postgres")', build)
         recipe = (ROOT / "runtime/postgres/Containerfile").read_text()
         self.assertRegex(recipe, r'(?m)^FROM docker.io/library/postgres:\d+\.\d+-alpine\d')
         self.assertIn("apk upgrade --no-cache", recipe)
