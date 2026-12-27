@@ -826,6 +826,44 @@ class RevokeTests(unittest.TestCase):
         gitea_auth.revoke_sso_access()
         self.assertNotIn(("bob", False, "b-sub", 1), self.calls)
 
+    def test_two_unknown_identities_on_one_account_lock_fail_closed(self):
+        # R2.1: cold state, neither subject can be tied to the directory
+        both = gitea_auth.LinkedAccount(3, "bob", (
+            gitea_auth.SsoIdentity("x1-sub", {}, linked=True),
+            gitea_auth.SsoIdentity("x2-sub", {}, linked=True),
+        ))
+        self.linked = [both]
+        report = gitea_auth.revoke_sso_access()
+        self.assertEqual(report["blocked"], ["bob"])
+        self.assertEqual(self.calls, [("bob", True, "b-sub", 1)])
+        self.assertEqual(report["multiple_identities"], {"bob": 2})
+        self.assertNotIn("bob", report["unresolved"])
+        self.assertIn("none can be resolved", " ".join(report["weak_identity"]["bob"]))
+        # and it is released only once every identity is provable (here: never by itself)
+        self.extra_accounts = {"bob": dict(self.ACCOUNTS["bob"], prohibit_login=True)}
+        self.calls.clear()
+        gitea_auth.revoke_sso_access()
+        self.assertNotIn(("bob", False, "b-sub", 1), self.calls)
+
+    def test_two_weak_names_still_in_the_group_are_not_proof_either(self):
+        both = gitea_auth.LinkedAccount(3, "bob", (
+            gitea_auth.SsoIdentity("x1-sub", {"preferred_username": "alice"}, linked=True),
+            gitea_auth.SsoIdentity("x2-sub", {"preferred_username": "alice"}, linked=True),
+        ))
+        self.linked = [both]
+        self.assertEqual(gitea_auth.revoke_sso_access()["blocked"], ["bob"])
+
+    def test_a_single_unknown_identity_and_two_provable_members_stay_as_they_were(self):
+        self.linked = [gitea_auth.LinkedAccount(3, "bob", (gitea_auth.SsoIdentity("x1-sub", {}, linked=True),))]
+        report = gitea_auth.revoke_sso_access()
+        self.assertEqual((self.calls, report["blocked"]), ([], []))
+        self.assertIn("bob", report["unresolved"])
+        two_members = gitea_auth.LinkedAccount(2, "alice", (
+            gitea_auth.SsoIdentity("s1", {"ldap_uuid": guid("alice")}, linked=True),
+            gitea_auth.SsoIdentity("s2", {"ldap_uuid": guid("alice")}, linked=True)))
+        self.linked = [two_members]
+        self.assertEqual(gitea_auth.revoke_sso_access()["blocked"], [])
+
     def test_primary_only_account_is_judged_by_the_subject_recorded_earlier(self):
         gitea_auth.revoke_sso_access()    # first run sees bob's link with its claim and records subject->GUID
         self.assertEqual(gitea_auth.read_identity_map()["bob-sub"], guid("bob"))

@@ -98,8 +98,11 @@ is compared with the object GUID of the current directory members. Consequences:
   is a limit, not a guarantee: the timer cannot revoke what it cannot identify.
 - An account that more than one subject can sign in to is `multiple_identities`;
   if one of them is outside the group, or one of them cannot be resolved while
-  another is a member, the account is locked (fail-closed) with a diagnosis in
-  the revoke status, and released only when all identities are provable members.
+  another is a member, or **none of them** can be resolved (cold state: no claim
+  on record, no recorded subject-to-GUID), the account is locked (fail-closed)
+  with a diagnosis in the revoke status, and released only when all identities
+  are provable members. A single never-observed identity stays `unresolved`
+  (not locked), see above.
 - A lock placed by an administrator is never released by the module. The ledger
   `state/gitea-sso-locks.json` (Gitea user ids) is part of the backup, so locks
   placed by the module can be released after a restore.

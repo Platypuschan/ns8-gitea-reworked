@@ -221,6 +221,27 @@ def main():
                 report = run_revoke()
                 s.check(locked('carol') and any('cannot be resolved' in n for n in report['weak_identity'].get('carol', [])),
                         f'a member and an unresolvable second identity on one account: stays locked fail-closed with a diagnosis {report["weak_identity"].get("carol")}')
+                # --- R2.1: cold state, BOTH subjects unknown (historic claim loss + no recorded subject->GUID) ---
+                s.sql("update \"user\" set prohibit_login=false where name='carol'")
+                gitea_auth_ledger = workdir / 'gitea-sso-locks.json'
+                if gitea_auth_ledger.exists(): gitea_auth_ledger.unlink()
+                s.sql('update external_login_user set raw_data=\'{}\' where user_id=(select id from "user" where name=\'carol\')')
+                (workdir / 'gitea-sso-identities.json').write_text(json.dumps({'version': 1, 'subjects': {}}))
+                directory['services_gitea'].update({'carol', 'eve'})
+                tokens['carol'] = s.make_token('carol')
+                pat_cold_before = s.api('GET', '/user', token=tokens['carol'])[0]
+                report = run_revoke()
+                pat_cold_after = s.api('GET', '/user', token=tokens['carol'])[0]
+                s.check(pat_cold_before == 200 and locked('carol') and pat_cold_after in (401, 403) and 'carol' not in report['unresolved']
+                        and report['multiple_identities'].get('carol') == 2
+                        and any('none can be resolved' in n for n in report['weak_identity'].get('carol', [])),
+                        f'two real subjects of one account, neither resolvable: locked fail-closed, PAT {pat_cold_before} -> {pat_cold_after}, diagnosis {report["weak_identity"].get("carol")}')
+                s.sql("update \"user\" set prohibit_login=false where name='carol'")
+                for f in workdir.glob('gitea-sso-locks.json'): f.unlink()
+                s.sql('delete from external_login_user where user_id=(select id from "user" where name=\'carol\') and external_id <> (select login_name from "user" where name=\'carol\')')
+                report = run_revoke()
+                s.check(not locked('carol') and 'carol' in report['unresolved'],
+                        'a single historic account whose only subject is unknown is NOT locked (reported unresolved, as documented)')
             else:
                 s.check(True, 'Gitea did not link the second subject by e-mail (no multi-identity account in this Gitea configuration) - covered by unit tests instead')
         else:

@@ -1292,6 +1292,18 @@ def judge_account(account: LinkedAccount, members: DirectoryMembers) -> tuple[st
                 "sign in once so that its ldap_uuid is recorded"
             )
             return "revoked", notes
+        if len(account.identities) > 1:
+            # Two or more subjects reach one account and NONE can be tied to the directory (cold
+            # state: link claims gone, no recorded GUID). Nobody can prove who is behind it, and
+            # each of them can use the account's sessions and tokens: fail closed, not "unresolved".
+            # A single unknown identity stays unresolved (a historic, never observed account).
+            notes.append(
+                "locked fail-closed: %d identities share this account and none can be resolved to a "
+                "directory user (no ldap_uuid on record); remove the external links that are not "
+                "the owner's in the Gitea administration, or let the owner sign in again once the "
+                "lock is lifted by an administrator so that the ldap_uuid is recorded" % len(account.identities)
+            )
+            return "revoked", notes
         return "unresolved", notes
     return "member", notes
 
