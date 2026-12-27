@@ -207,6 +207,13 @@
         "runtime/**"
       ],
       "pinDigests": true
+    },
+    {
+      "description": "The Node.js UI build image is pinned by tag and digest: a tag move is only picked up through a reviewed Renovate PR",
+      "matchDepNames": [
+        "docker.io/library/node"
+      ],
+      "pinDigests": true
     }
   ],
   "customManagers": [
@@ -218,6 +225,17 @@
       ],
       "matchStrings": [
         "gitea_image=\"(?<depName>docker\\.gitea\\.com/gitea):(?<currentValue>[-0-9A-Za-z_.]+)(?:@(?<currentDigest>sha256:[a-fA-F0-9]{64}))?\""
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Track the pinned Node.js UI build image (tag and digest)",
+      "managerFilePatterns": [
+        "/(^|/)build-images\\.sh$/"
+      ],
+      "matchStrings": [
+        "node_image=\"(?<depName>docker\\.io/library/node):(?<currentValue>[-0-9A-Za-z_.]+)(?:@(?<currentDigest>sha256:[a-fA-F0-9]{64}))?\""
       ],
       "datasourceTemplate": "docker"
     }

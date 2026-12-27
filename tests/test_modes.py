@@ -271,7 +271,9 @@ class NetworkContractTests(unittest.TestCase):
         self.assertRegex(recipe, r'(?m)^FROM docker.io/library/postgres:\d+\.\d+-alpine\d')
         self.assertIn("apk upgrade --no-cache", recipe)
         self.assertIn("RUN rm /usr/local/bin/gosu", recipe)
-        self.assertRegex(build, r'gitea_image="docker.gitea.com/gitea:\d+\.\d+\.\d+"')
+        self.assertRegex(build, r'gitea_image="docker.gitea.com/gitea:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}"')
+        self.assertRegex(build, r'node_image="docker.io/library/node:\d+\.\d+\.\d+-slim@sha256:[0-9a-f]{64}"')
+        self.assertIn('${gitea_image%%:*}@${gitea_image##*@}', build)
 
     def test_timer_runs_every_minute(self):
         timer = (UNITS / "gitea-sso-revoke.timer").read_text()
