@@ -2,7 +2,7 @@
 # ships older busybox/ssl_client builds and a gosu binary built with an outdated
 # Go standard library. su-exec (same command line) replaces gosu; gosu is removed
 # in its own layer so image scanners do not report the shadowed binary.
-FROM docker.io/library/postgres:15.20-alpine3.25
+FROM docker.io/library/postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
 RUN apk upgrade --no-cache && apk add --no-cache su-exec
 RUN rm /usr/local/bin/gosu
 RUN ln -s /sbin/su-exec /usr/local/bin/gosu
