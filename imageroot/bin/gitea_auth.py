@@ -46,6 +46,7 @@ SSO_SCOPES = "profile email"
 SSO_GROUPS_CLAIM = "groups"
 REVOKE_LOCKS_FILE = "gitea-sso-locks.json"
 REVOKE_STATUS_FILE = "gitea-sso-revoke-status.json"
+IDENTITY_MAP_FILE = "gitea-sso-identities.json"
 # Written before a restart that Gitea needs to load a changed source, removed
 # once Gitea is known to have started after it.
 RESTART_PENDING_FILE = "gitea-sso-restart.pending"
@@ -1243,15 +1244,19 @@ def identity_membership(identity: SsoIdentity, members: DirectoryMembers) -> tup
 
     The stable key is the IdP ldap_uuid claim (the directory object GUID) of that
     very subject. Without it only the preferred_username claim of the subject's
-    last sign-in is known: weak, because directory names can be reused. The
-    local Gitea account name is never used."""
+    last sign-in is known: weak, because directory names can be reused. A weak
+    name can only argue AGAINST membership (the name left the group); a name
+    that is still in the group proves nothing (the name may belong to somebody
+    else now), so it is unknown. The local Gitea account name is never used."""
 
     guid = normalize_guid(identity.claims.get("ldap_uuid"))
     if guid:
         return guid in members.guids, False
     username = identity.claims.get("preferred_username")
     if isinstance(username, str) and username.strip():
-        return username.strip().casefold() in members.names, True
+        if username.strip().casefold() in members.names:
+            return None, True
+        return False, True
     return None, False
 
 
@@ -1275,9 +1280,76 @@ def judge_account(account: LinkedAccount, members: DirectoryMembers) -> tuple[st
         if any(state is True for state in states):
             notes.append("identities of different directory state share this account")
         return "revoked", notes
-    if not states or any(state is None for state in states):
+    if not states:
+        return "unresolved", notes
+    if any(state is None for state in states):
+        if any(state is True for state in states):
+            # A known member and an identity that cannot be tied to the directory
+            # reach the same account: nobody can prove who is behind it.
+            notes.append(
+                "locked fail-closed: an identity of this account cannot be resolved to a directory "
+                "user while another one can; remove the unknown external link or have that subject "
+                "sign in once so that its ldap_uuid is recorded"
+            )
+            return "revoked", notes
         return "unresolved", notes
     return "member", notes
+
+
+def read_identity_map() -> dict[str, str]:
+    """subject -> directory object GUID, as seen in earlier sign-ins (Gitea keeps
+    raw claims only while an external link exists)."""
+
+    try:
+        with open(IDENTITY_MAP_FILE, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (FileNotFoundError, ValueError):
+        return {}
+    known = data.get("subjects", {}) if isinstance(data, dict) else {}
+    return {str(k): normalize_guid(v) for k, v in known.items() if normalize_guid(v)}
+
+
+def write_identity_map(mapping: dict[str, str]) -> None:
+    temporary = IDENTITY_MAP_FILE + ".tmp"
+    with open(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as handle:
+        json.dump({"version": 1, "subjects": dict(sorted(mapping.items()))}, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temporary, IDENTITY_MAP_FILE)
+
+
+def resolve_identities(accounts: list[LinkedAccount], mapping: dict[str, str]) -> tuple[list[LinkedAccount], dict[str, str]]:
+    """Remember every subject->GUID seen and use it where the link record has no
+    claim (primary-only accounts, links created before the claim existed).
+    A recorded GUID never overrides a fresh claim."""
+
+    updated = dict(mapping)
+    resolved = []
+    for account in accounts:
+        identities = []
+        for identity in account.identities:
+            guid = normalize_guid(identity.claims.get("ldap_uuid"))
+            if guid and identity.subject:
+                updated[identity.subject] = guid
+            elif identity.subject and identity.subject in updated:
+                identity = SsoIdentity(
+                    identity.subject, dict(identity.claims, ldap_uuid=updated[identity.subject]),
+                    primary=identity.primary, linked=identity.linked,
+                )
+            identities.append(identity)
+        resolved.append(LinkedAccount(account.user_id, account.name, tuple(identities)))
+    return resolved, updated
+
+
+def group_claim_evidence(identity: SsoIdentity, group: str) -> bool:
+    """Did the last sign-in of this subject carry the administrator group? Then
+    Gitea itself made the account administrator from that claim."""
+
+    groups = identity.claims.get("groups")
+    if not isinstance(groups, list) or not group:
+        return False
+    wanted = group.strip().strip("/").casefold()
+    return any(isinstance(g, str) and g.strip().strip("/").casefold() == wanted for g in groups)
 
 
 class GiteaApi:
@@ -1408,7 +1480,10 @@ def revoke_sso_access() -> dict[str, object]:
     api = GiteaApi(credentials)
     accounts = api.users()
     by_id = {int(a["id"]): a for a in accounts.values() if "id" in a}
-    linked = linked_sso_accounts()
+    identity_map = read_identity_map()
+    linked, new_map = resolve_identities(linked_sso_accounts(), identity_map)
+    if new_map != identity_map:
+        write_identity_map(new_map)
     ledger = read_revoke_ledger(accounts)
     blocked: list[str] = []
     unblocked: list[str] = []
@@ -1469,9 +1544,16 @@ def revoke_sso_access() -> dict[str, object]:
             if account is None or account["login"] == RECOVERY_USERNAME or not account.get("is_admin"):
                 continue
             states = [identity_membership(i, admin_members)[0] for i in item.identities]
+            # Ownership: seen as administrator while in the group, or the last
+            # sign-in carried the group claim (Gitea made this administrator
+            # itself, even if this timer never observed the account).
+            granted_by_group = any(group_claim_evidence(i, config.admin_group) for i in item.identities)
             if any(state is True for state in states):
                 ledger.admins.add(item.user_id)
-            elif item.user_id in ledger.admins and states and all(state is False for state in states):
+            elif (
+                (item.user_id in ledger.admins or granted_by_group)
+                and states and all(state is False for state in states)
+            ):
                 try:
                     api.set_admin(account, False)
                 except ReconcileError:

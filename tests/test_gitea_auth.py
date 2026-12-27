@@ -798,6 +798,50 @@ class RevokeTests(unittest.TestCase):
         self.assertEqual(self.calls, [("bob", True, "b-sub", 1)])
         self.assertIn("bob", report["weak_identity"])
 
+    def test_a_reused_directory_name_alone_never_proves_membership(self):
+        # bob's subject only has an old name claim; that name now belongs to somebody else
+        self.linked = [self.link(3, "bob", claims={"preferred_username": "alice"})]
+        report = gitea_auth.revoke_sso_access()
+        self.assertEqual(self.calls, [])
+        self.assertIn("bob", report["unresolved"])
+        # a lock this module placed is not released on the strength of that name either
+        self.extra_accounts = {"bob": dict(self.ACCOUNTS["bob"], prohibit_login=True)}
+        gitea_auth.write_revoke_ledger(gitea_auth.RevokeLedger({3}, set()))
+        gitea_auth.revoke_sso_access()
+        self.assertEqual(self.calls, [])
+        self.assertEqual(gitea_auth.read_revoke_ledger().locks, {3})
+
+    def test_a_member_and_an_unresolvable_identity_on_one_account_lock_fail_closed(self):
+        both = gitea_auth.LinkedAccount(3, "bob", (
+            gitea_auth.SsoIdentity("b-sub", {"ldap_uuid": guid("alice")}, linked=True),   # a member
+            gitea_auth.SsoIdentity("x-sub", {}, linked=True),                              # unknown
+        ))
+        self.linked = [both]
+        report = gitea_auth.revoke_sso_access()
+        self.assertEqual(self.calls, [("bob", True, "b-sub", 1)])
+        self.assertIn("cannot be resolved", " ".join(report["weak_identity"]["bob"]))
+        # nothing is released while the second identity stays unresolved
+        self.extra_accounts = {"bob": dict(self.ACCOUNTS["bob"], prohibit_login=True)}
+        self.calls.clear()
+        gitea_auth.revoke_sso_access()
+        self.assertNotIn(("bob", False, "b-sub", 1), self.calls)
+
+    def test_primary_only_account_is_judged_by_the_subject_recorded_earlier(self):
+        gitea_auth.revoke_sso_access()    # first run sees bob's link with its claim and records subject->GUID
+        self.assertEqual(gitea_auth.read_identity_map()["bob-sub"], guid("bob"))
+        primary_only = gitea_auth.LinkedAccount(3, "bob", (gitea_auth.SsoIdentity("bob-sub", {}, primary=True),))
+        self.linked = [self.link(2, "alice"), primary_only]
+        self.calls.clear()
+        report = gitea_auth.revoke_sso_access()    # the link record vanished; bob is not in the group
+        self.assertEqual(self.calls, [("bob", True, "b-sub", 1)])
+        self.assertNotIn("bob", report["unresolved"])
+
+    def test_a_recorded_guid_never_overrides_a_fresh_claim(self):
+        gitea_auth.write_identity_map({"bob-sub": guid("alice")})
+        report = gitea_auth.revoke_sso_access()
+        self.assertEqual(gitea_auth.read_identity_map()["bob-sub"], guid("bob"))
+        self.assertEqual(self.calls, [("bob", True, "b-sub", 1)])
+
     # --- administrator group
     def admin_setup(self, is_admin=True, ledger=()):
         self.admin_group = "gitea-admin"
@@ -822,6 +866,21 @@ class RevokeTests(unittest.TestCase):
 
     def test_manually_granted_admin_is_never_demoted(self):
         self.admin_setup(ledger=())
+        self.admin_members = self.members_of()
+        gitea_auth.revoke_sso_access()
+        self.assertEqual(self.admin_calls, [])
+
+    def test_admin_removed_before_the_first_observation_is_demoted_by_the_group_claim_of_the_last_sign_in(self):
+        self.admin_setup(ledger=())
+        self.linked = [self.link(2, "alice", claims={"ldap_uuid": guid("alice"), "groups": ["services_gitea", "gitea-admin"]}), self.link(3, "bob"), self.link(4, "carol")]
+        self.admin_members = self.members_of()
+        report = gitea_auth.revoke_sso_access()
+        self.assertEqual(self.admin_calls, [("alice", False)])
+        self.assertEqual(report["demoted"], ["alice"])
+
+    def test_admin_without_group_evidence_stays_manual(self):
+        self.admin_setup(ledger=())
+        self.linked = [self.link(2, "alice", claims={"ldap_uuid": guid("alice"), "groups": ["services_gitea"]}), self.link(3, "bob"), self.link(4, "carol")]
         self.admin_members = self.members_of()
         gitea_auth.revoke_sso_access()
         self.assertEqual(self.admin_calls, [])

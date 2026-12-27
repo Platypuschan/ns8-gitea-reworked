@@ -232,7 +232,8 @@ class RestoreCloneTests(unittest.TestCase):
             {
                 "state/database.env", "state/gitea-db.env", "state/gitea-mode.env",
                 "state/gitea-auth.env", "state/gitea-sso.env", "state/gitea-recovery.env",
-                "state/gitea.pg_dump", "state/gitea-sso-locks.json", "volumes/gitea-app",
+                "state/gitea.pg_dump", "state/gitea-sso-locks.json", "state/gitea-sso-identities.json",
+                "volumes/gitea-app",
             },
         )
 

@@ -32,6 +32,7 @@ USERS = [
     dict(name='carol', email='carol@ad.test', guid=guid(4), password='Pw-carol-1', groups=['services_gitea']),
     dict(name='dave', email='dave@ad.test', guid=guid(5), password='Pw-dave-1', groups=['services_gitea']),
     dict(name='eve', email='carol@ad.test', guid=guid(6), password='Pw-eve-1', groups=['services_gitea']),  # same e-mail as carol
+    dict(name='frank', email='frank@ad.test', guid=guid(7), password='Pw-frank-1', groups=['services_gitea', 'gitea-admin']),
 ]
 
 
@@ -89,6 +90,17 @@ def main():
         link = s.sql("select raw_data::json->>'ldap_uuid' from external_login_user e join \"user\" u on u.id=e.user_id where u.name='bob'")
         s.check(link == byname['bob']['guid'], f'Gitea stored the IdP ldap_uuid claim of the real sign-in (raw_data ldap_uuid={link})')
         s.check(s.sql("select count(*) from \"user\" u where u.login_source=(select id from login_source where name='ns8-sso')") == '5', 'accounts created by sign-in carry the source as primary login source and an external link')
+
+        # --- administrator rights removed BEFORE the timer ever observed the account --
+        if new_code:
+            sessions['frank'], _, _ = s.oidc_login('frank', byname['frank']['password'])
+            tokens['frank'] = s.make_token('frank')
+            directory['services_gitea'].add('frank')   # frank stays in the access group, but is NOT in the admin group (removed after sign-in)
+            before = s.api('GET', '/admin/users', token=tokens['frank'])[0]
+            s.check(before == 200 and is_admin_db('frank') and not (workdir / 'gitea-sso-locks.json').exists(), f'frank: administrator through the groups claim, admin PAT works ({before}), the timer has never run')
+            run_revoke()
+            after = s.api('GET', '/admin/users', token=tokens['frank'])[0]
+            s.check(after in (401, 403) and not is_admin_db('frank') and not locked('frank'), f'first timer run: administrator removed from the group before any observation loses the admin PAT (HTTP {after}), account still open')
 
         # baseline: nothing to do
         report = run_revoke()
@@ -176,12 +188,22 @@ def main():
         s.check(not is_admin_db('alicia'), 'regrant of the group alone does not promote (Gitea applies the group at the next sign-in)')
 
         if new_code:
-            # --- primary-only account: selected, reported, no mutation ---------
-            dave_sub = s.sql("select login_name from \"user\" where name='dave'")
+            # --- primary-only account: the earlier observation of its subject decides ---
+            tokens['dave'] = s.make_token('dave')
+            pat_before = s.api('GET', '/user', token=tokens['dave'])[0]
             s.sql("delete from external_login_user where user_id=(select id from \"user\" where name='dave')")
             directory['services_gitea'].discard('dave')
             report = run_revoke()
-            s.check('dave' in report['unresolved'] and not locked('dave'), f'primary-only account (no link record) is selected through the production SQL and reported as unresolved: {report["unresolved"].get("dave")}')
+            pat_after = s.api('GET', '/user', token=tokens['dave'])[0]
+            s.check('dave' not in report['unresolved'] and locked('dave') and pat_before == 200 and pat_after in (401, 403),
+                    f'primary-only account (link record gone) is selected by the production SQL, resolved by the recorded subject->GUID and locked: PAT {pat_before} -> {pat_after}')
+            # a primary-only account that was never observed cannot be resolved: reported, unchanged
+            s.sql("update \"user\" set prohibit_login=false where name='dave'")
+            for f in workdir.glob('gitea-sso-*.json'):
+                if f.name == 'gitea-sso-identities.json': f.unlink()
+            for f in workdir.glob('gitea-sso-locks.json'): pass
+            report = run_revoke()
+            s.check('dave' in report['unresolved'] and not locked('dave'), f'never observed primary-only account: reported as unresolved, not guessed ({report["unresolved"].get("dave")})')
             # --- two real identities on one account (auto-link by e-mail) -------
             c_eve, url, text = s.oidc_login('eve', byname['eve']['password'])
             linked = s.sql("select count(*) from external_login_user e join \"user\" u on u.id=e.user_id where u.name='carol'")
@@ -190,7 +212,15 @@ def main():
             if linked == '2':
                 directory['services_gitea'].discard('eve')
                 report = run_revoke()
-                s.check(locked('carol'), 'account shared by two real subjects, one revoked: locked fail-closed (ambiguous), nobody took over the other identity')
+                s.check(locked('carol'), 'account shared by two real subjects, one revoked: locked fail-closed (an identity of one account is outside the group)')
+                # now the second subject is a member again but cannot be tied to the directory (no claim on record, no recorded GUID)
+                directory['services_gitea'].add('eve')
+                s.sql('update external_login_user set raw_data=\'{}\' where user_id=(select id from "user" where name=\'carol\') and external_id <> (select login_name from "user" where name=\'carol\')')
+                m = json.loads((workdir / 'gitea-sso-identities.json').read_text()); m['subjects'] = {k: v for k, v in m['subjects'].items() if v != byname['eve']['guid']}
+                (workdir / 'gitea-sso-identities.json').write_text(json.dumps(m))
+                report = run_revoke()
+                s.check(locked('carol') and any('cannot be resolved' in n for n in report['weak_identity'].get('carol', [])),
+                        f'a member and an unresolvable second identity on one account: stays locked fail-closed with a diagnosis {report["weak_identity"].get("carol")}')
             else:
                 s.check(True, 'Gitea did not link the second subject by e-mail (no multi-identity account in this Gitea configuration) - covered by unit tests instead')
         else:

@@ -85,18 +85,28 @@ of the very subject, which Gitea keeps in the link record at every sign-in; it
 is compared with the object GUID of the current directory members. Consequences:
 
 - Renamed accounts, aliases and a reused local name follow their directory user.
-- A subject without a stored `ldap_uuid` is judged by the last `preferred_username`
-  claim of that subject (weak, listed as `weak_identity` in the revoke status).
-- A subject with neither (for example a primary-only account without link record)
-  is listed as `unresolved` and left unchanged until the user signs in once.
+- A subject without a stored `ldap_uuid` first falls back to the GUID the timer
+  recorded for that subject earlier (`state/gitea-sso-identities.json`, part of the
+  backup): this resolves primary-only accounts whose link record is gone.
+- Only if no GUID was ever seen, the last `preferred_username` claim is used, and
+  only AGAINST membership: a name that left the group locks (weak, listed as
+  `weak_identity`); a name that is still in the group proves nothing, because
+  directory names can be reused. Such a subject is `unresolved`: nothing is
+  locked or released.
+- A subject with neither (a primary-only account that was never observed) is
+  listed as `unresolved` and left unchanged until the user signs in once. This
+  is a limit, not a guarantee: the timer cannot revoke what it cannot identify.
 - An account that more than one subject can sign in to is `multiple_identities`;
-  if one of them is outside the group the account is locked (fail-closed) and
-  released only when all are members again.
+  if one of them is outside the group, or one of them cannot be resolved while
+  another is a member, the account is locked (fail-closed) with a diagnosis in
+  the revoke status, and released only when all identities are provable members.
 - A lock placed by an administrator is never released by the module. The ledger
   `state/gitea-sso-locks.json` (Gitea user ids) is part of the backup, so locks
   placed by the module can be released after a restore.
 - Administrator group: Gitea applies it at sign-in. The timer additionally removes
-  `is_admin` from accounts it has seen as administrator **while in the group**
+  `is_admin` from accounts it has seen as administrator **while in the group**, or
+  whose last sign-in carried the administrator group claim (so a removal before the
+  timer's first observation, or right after an upgrade, is covered)
   once their identity has left that group (existing sessions and tokens lose the
   rights immediately). Administrators made by hand are never demoted; an empty
   administrator group disables this.
