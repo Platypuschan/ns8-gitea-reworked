@@ -13,9 +13,9 @@ attribute and the same ldap_uuid mapper type the IdP module installs.
 import http.cookiejar, json, os, pathlib, re, socket, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request, uuid
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-GITEA_IMAGE = os.environ.get('GITEA_TEST_IMAGE', 'docker.gitea.com/gitea:28.5.0')
+GITEA_IMAGE = os.environ.get('GITEA_TEST_IMAGE', 'docker.gitea.com/gitea:28.5.0@sha256:619803f3608fee9d3689e7747343f09ca341230a0c32122740802609b097fa3d')
 PG_IMAGE = os.environ.get('GITEA_TEST_PG_IMAGE', 'ghcr.io/platypuschan/gitea-reworked-runtime/postgres@sha256:04325176326b78469a80053bdd2b195b533006a9ed68a9f693e1643b56b0f8cb')
-KC_IMAGE = os.environ.get('GITEA_TEST_KC_IMAGE', 'quay.io/keycloak/keycloak:26.8.4-0')
+KC_IMAGE = os.environ.get('GITEA_TEST_KC_IMAGE', 'quay.io/keycloak/keycloak:26.8.4-0@sha256:787cf57bff6f1b363a17e15bb87e08b9807159c67c22dc643cf794b740157504')
 SOURCE = 'ns8-sso'
 REALM = 'ns8'
 
