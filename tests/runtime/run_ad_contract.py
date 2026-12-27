@@ -71,7 +71,7 @@ def main():
     os.environ['TCP_PORT'] = str(s.gp)
     users = {'bob': 'Pw-Bob-1x', 'carol': 'Pw-Carol-1x'}
 
-    def samba_tool(*a): 
+    def samba_tool(*a):
         r = sh('podman', 'exec', samba, 'samba-tool', *a)
         if r.returncode: raise RuntimeError(f'samba-tool {a}: {r.stderr[-300:]}{r.stdout[-300:]}')
         return r.stdout
