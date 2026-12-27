@@ -31,6 +31,35 @@ def read(name):
         return {}
 
 
+def central_leftovers():
+    """Marks of the removed central IdP MFA mode (releases up to 0.4.31).
+
+    Releases 0.5.0 to 0.5.2 removed that state (sign-in switches, required claim,
+    pinned identity, write:admin automation token). Later releases no longer
+    carry that clean-up, so a direct jump would keep it."""
+
+    found = []
+    if "GITEA_CENTRAL_AUTH" in read("gitea-setup.env"):
+        found.append("GITEA_CENTRAL_AUTH in gitea-setup.env")
+    for name in ("gitea-central-state.json", "gitea-automation.json"):
+        if Path(name).exists():
+            found.append(name)
+    gitea = read("gitea.env")
+    for key in ("GITEA__service__ENABLE_PASSWORD_SIGNIN_FORM", "GITEA__service__ENABLE_BASIC_AUTHENTICATION"):
+        if str(gitea.get(key, "")).strip().lower() == "false" and not Path("gitea-mode.env").exists():
+            found.append(f"{key}=false")
+    return found
+
+
+leftovers = central_leftovers()
+if leftovers:
+    raise SystemExit(
+        "This instance still has state of the removed central IdP MFA mode ("
+        + ", ".join(leftovers)
+        + "). Update to release 0.5.2 first (it cleans that state up), then to this release. "
+        "Nothing was changed."
+    )
+
 if not Path("gitea-mode.env").exists():
     setup = read("gitea-setup.env")
     auth = read("gitea-auth.env")

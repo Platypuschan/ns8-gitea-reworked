@@ -554,6 +554,11 @@ class SsoReconcileTests(unittest.TestCase):
         ]
         mocks = [patch.start() for patch in patches]
         self.addCleanup(mock.patch.stopall)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        cwd = os.getcwd()
+        os.chdir(tmp.name)
+        self.addCleanup(os.chdir, cwd)
         gitea_auth.reconcile_sso()
         return dict(zip(["idp", "adopt", "read", "list", "host", "register", "run", "restart", "write"], mocks))
 
@@ -620,14 +625,31 @@ class SsoReconcileTests(unittest.TestCase):
         self.assertNotIn("--required-claim-name", m["run"].call_args.args[0])
 
 
+def guid(name):
+    return f"00000000-0000-0000-0000-{name.encode().hex():0>12}"[-36:]
+
+
 class RevokeTests(unittest.TestCase):
     ACCOUNTS = {
-        "ns8-recovery-admin": {"login": "ns8-recovery-admin", "login_name": "", "source_id": 0, "prohibit_login": False},
-        "alice": {"login": "alice", "login_name": "a-sub", "source_id": 1, "prohibit_login": False},
-        "bob": {"login": "bob", "login_name": "b-sub", "source_id": 1, "prohibit_login": False},
-        "carol": {"login": "carol", "login_name": "c-sub", "source_id": 1, "prohibit_login": True},
-        "dave": {"login": "dave", "login_name": "", "source_id": 0, "prohibit_login": False},
+        "ns8-recovery-admin": {"id": 1, "login": "ns8-recovery-admin", "login_name": "", "source_id": 0, "prohibit_login": False, "is_admin": True},
+        "alice": {"id": 2, "login": "alice", "login_name": "a-sub", "source_id": 1, "prohibit_login": False},
+        "bob": {"id": 3, "login": "bob", "login_name": "b-sub", "source_id": 1, "prohibit_login": False},
+        "carol": {"id": 4, "login": "carol", "login_name": "c-sub", "source_id": 1, "prohibit_login": True},
+        "dave": {"id": 5, "login": "dave", "login_name": "", "source_id": 0, "prohibit_login": False},
     }
+
+    @staticmethod
+    def link(user_id, name, directory_name=None, *, claims=None, primary=False):
+        """An account whose subject carries the directory user ``directory_name``."""
+        directory_name = directory_name or name
+        claims = {"ldap_uuid": guid(directory_name), "preferred_username": directory_name} if claims is None else claims
+        return gitea_auth.LinkedAccount(
+            user_id, name, (gitea_auth.SsoIdentity(f"{name}-sub", claims, primary=primary, linked=True),)
+        )
+
+    @staticmethod
+    def members_of(*names, admin=()):
+        return gitea_auth.DirectoryMembers(frozenset(n.casefold() for n in names), frozenset(guid(n) for n in names))
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -636,6 +658,7 @@ class RevokeTests(unittest.TestCase):
         os.chdir(self.tmp.name)
         self.addCleanup(os.chdir, self.cwd)
         self.calls = []
+        self.admin_calls = []
         outer = self
 
         class FakeApi:
@@ -650,24 +673,32 @@ class RevokeTests(unittest.TestCase):
                     raise gitea_auth.ReconcileError("HTTP 500")
                 outer.calls.append((user["login"], value, user["login_name"], user["source_id"]))
 
+            def set_admin(self, user, value):
+                outer.admin_calls.append((user["login"], value))
+
         self.extra_accounts = {}
         self.api_fails = set()
-        self.members = {"alice"}
-        self.linked = ["alice", "bob", "carol"]
+        self.members = self.members_of("alice")
+        self.admin_members = self.members_of()
+        self.admin_group = ""
+        self.linked = [self.link(2, "alice"), self.link(3, "bob"), self.link(4, "carol")]
         patches = [
             mock.patch.object(gitea_auth, "read_mode", return_value="sso"),
             mock.patch.object(gitea_auth, "discover_idp", return_value="idp-reworked1"),
             mock.patch.object(
                 gitea_auth, "read_sso_config",
-                return_value=gitea_auth.SsoConfig("ad.example.test", ""),
+                side_effect=lambda: gitea_auth.SsoConfig("ad.example.test", "", self.admin_group),
             ),
             mock.patch.object(
                 gitea_auth, "read_recovery_credentials",
                 return_value={"username": "ns8-recovery-admin", "password": "x" * 40},
             ),
             mock.patch.object(gitea_auth, "idp_access_group", return_value="services_gitea"),
-            mock.patch.object(gitea_auth, "ldap_group_members", side_effect=lambda d, g: set(self.members)),
-            mock.patch.object(gitea_auth, "linked_sso_users", side_effect=lambda: list(self.linked)),
+            mock.patch.object(
+                gitea_auth, "ldap_group_members",
+                side_effect=lambda d, g: self.members if g == "services_gitea" else self.admin_members,
+            ),
+            mock.patch.object(gitea_auth, "linked_sso_accounts", side_effect=lambda: list(self.linked)),
             mock.patch.object(gitea_auth, "GiteaApi", FakeApi),
             mock.patch.object(gitea_auth.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)),
         ]
@@ -681,25 +712,139 @@ class RevokeTests(unittest.TestCase):
         # dave is not an SSO user and the recovery admin is never touched
         self.assertEqual(self.calls, [("bob", True, "b-sub", 1)])
         self.assertEqual(report["blocked"], ["bob"])
-        self.assertEqual(gitea_auth.read_revoke_locks(), {"bob"})
+        self.assertEqual(gitea_auth.read_revoke_ledger().locks, {3})
         self.assertEqual(json.load(open(gitea_auth.REVOKE_STATUS_FILE))["error"], "")
 
     def test_unlocks_returning_members_only_for_own_locks(self):
-        gitea_auth.write_revoke_locks({"bob"})
+        gitea_auth.write_revoke_ledger(gitea_auth.RevokeLedger({3}, set()))
         self.extra_accounts = {"bob": dict(self.ACCOUNTS["bob"], prohibit_login=True)}
-        self.members = {"alice", "bob", "carol"}
+        self.members = self.members_of("alice", "bob", "carol")
         gitea_auth.revoke_sso_access()
         # bob was locked by this module and is a member again; carol was
         # locked by an administrator and stays locked
         self.assertEqual(self.calls, [("bob", False, "b-sub", 1)])
-        self.assertEqual(gitea_auth.read_revoke_locks(), set())
+        self.assertEqual(gitea_auth.read_revoke_ledger().locks, set())
 
     def test_lock_released_by_an_administrator_is_forgotten_not_reapplied_blindly(self):
-        gitea_auth.write_revoke_locks({"bob"})
-        self.members = {"alice", "bob"}
+        gitea_auth.write_revoke_ledger(gitea_auth.RevokeLedger({3}, set()))
+        self.members = self.members_of("alice", "bob")
         gitea_auth.revoke_sso_access()
         self.assertEqual(self.calls, [])
-        self.assertEqual(gitea_auth.read_revoke_locks(), set())
+        self.assertEqual(gitea_auth.read_revoke_ledger().locks, set())
+
+    def test_version_1_ledger_of_names_is_converted_to_ids(self):
+        with open(gitea_auth.REVOKE_LOCKS_FILE, "w") as handle:
+            json.dump(["bob"], handle)
+        self.extra_accounts = {"bob": dict(self.ACCOUNTS["bob"], prohibit_login=True)}
+        self.members = self.members_of("alice", "bob")
+        gitea_auth.revoke_sso_access()
+        self.assertEqual(self.calls, [("bob", False, "b-sub", 1)])
+
+    # --- identity: the directory user of the linked subject decides, never the local name
+    def test_alias_account_of_a_member_is_kept_open(self):
+        # local account "alias" belongs to directory user alice (a member)
+        self.extra_accounts = {"alias": {"id": 9, "login": "alias", "login_name": "x", "source_id": 1, "prohibit_login": False}}
+        self.linked = [self.link(9, "alias", "alice")]
+        self.members = self.members_of("alice")
+        gitea_auth.revoke_sso_access()
+        self.assertEqual(self.calls, [])
+
+    def test_reused_local_name_of_a_revoked_user_is_locked(self):
+        # account "alice" is linked to directory user mallory (not a member),
+        # while a different, allowed directory user is also called alice
+        self.linked = [self.link(2, "alice", "mallory")]
+        self.members = self.members_of("alice")
+        gitea_auth.revoke_sso_access()
+        self.assertEqual(self.calls, [("alice", True, "a-sub", 1)])
+
+    def test_renamed_account_follows_its_directory_identity(self):
+        self.extra_accounts = {"bobby": {"id": 8, "login": "bobby", "login_name": "b", "source_id": 1, "prohibit_login": False}}
+        self.linked = [self.link(8, "bobby", "bob")]
+        self.members = self.members_of("bob")
+        gitea_auth.revoke_sso_access()
+        self.assertEqual(self.calls, [])
+        self.members = self.members_of("alice")
+        gitea_auth.revoke_sso_access()
+        self.assertEqual(self.calls, [("bobby", True, "b", 1)])
+
+    def test_two_identities_one_revoked_locks_and_names_the_ambiguity(self):
+        both = gitea_auth.LinkedAccount(
+            2, "alice",
+            (gitea_auth.SsoIdentity("s1", {"ldap_uuid": guid("alice")}, linked=True),
+             gitea_auth.SsoIdentity("s2", {"ldap_uuid": guid("mallory")}, linked=True)),
+        )
+        self.linked = [both]
+        report = gitea_auth.revoke_sso_access()
+        self.assertEqual(report["blocked"], ["alice"])
+        self.assertEqual(self.calls, [("alice", True, "a-sub", 1)])
+
+    def test_unresolvable_identity_changes_nothing_and_is_reported(self):
+        self.linked = [self.link(3, "bob", claims={})]
+        report = gitea_auth.revoke_sso_access()
+        self.assertEqual(self.calls, [])
+        self.assertIn("bob", report["unresolved"])
+        self.assertIn("no ldap_uuid", report["unresolved"]["bob"][0])
+
+    def test_primary_only_account_without_record_is_selected_but_unresolved(self):
+        primary_only = gitea_auth.LinkedAccount(3, "bob", (gitea_auth.SsoIdentity("b-sub", {}, primary=True),))
+        self.linked = [primary_only]
+        report = gitea_auth.revoke_sso_access()
+        self.assertEqual(report["unresolved"].keys(), {"bob"})
+        self.assertEqual(self.calls, [])
+
+    def test_username_claim_only_is_weak_but_decides_and_is_reported(self):
+        self.linked = [self.link(3, "bob", claims={"preferred_username": "bob"})]
+        report = gitea_auth.revoke_sso_access()
+        self.assertEqual(self.calls, [("bob", True, "b-sub", 1)])
+        self.assertIn("bob", report["weak_identity"])
+
+    # --- administrator group
+    def admin_setup(self, is_admin=True, ledger=()):
+        self.admin_group = "gitea-admin"
+        self.extra_accounts = {"alice": dict(self.ACCOUNTS["alice"], is_admin=is_admin)}
+        gitea_auth.write_revoke_ledger(gitea_auth.RevokeLedger(set(), set(ledger)))
+
+    def test_admin_group_member_is_recorded_as_sso_granted_admin(self):
+        self.admin_setup()
+        self.admin_members = self.members_of("alice")
+        gitea_auth.revoke_sso_access()
+        self.assertEqual(gitea_auth.read_revoke_ledger().admins, {2})
+        self.assertEqual(self.admin_calls, [])
+
+    def test_removal_from_the_admin_group_alone_demotes_a_recorded_admin(self):
+        self.admin_setup(ledger={2})
+        self.admin_members = self.members_of()
+        report = gitea_auth.revoke_sso_access()
+        self.assertEqual(self.admin_calls, [("alice", False)])
+        self.assertEqual(report["demoted"], ["alice"])
+        self.assertEqual(gitea_auth.read_revoke_ledger().admins, set())
+        self.assertNotIn("alice", [c[0] for c in self.calls])  # still allowed to sign in
+
+    def test_manually_granted_admin_is_never_demoted(self):
+        self.admin_setup(ledger=())
+        self.admin_members = self.members_of()
+        gitea_auth.revoke_sso_access()
+        self.assertEqual(self.admin_calls, [])
+
+    def test_unresolved_identity_does_not_demote(self):
+        self.admin_setup(ledger={2})
+        self.linked = [self.link(2, "alice", claims={})]
+        gitea_auth.revoke_sso_access()
+        self.assertEqual(self.admin_calls, [])
+
+    def test_no_admin_group_means_no_admin_enforcement(self):
+        self.admin_setup(ledger={2})
+        self.admin_group = ""
+        gitea_auth.revoke_sso_access()
+        self.assertEqual(self.admin_calls, [])
+
+    def test_regrant_after_demotion_is_recorded_again(self):
+        self.admin_setup(ledger={2})
+        self.admin_members = self.members_of()
+        gitea_auth.revoke_sso_access()
+        self.admin_members = self.members_of("alice")
+        gitea_auth.revoke_sso_access()
+        self.assertEqual(gitea_auth.read_revoke_ledger().admins, {2})
 
     def test_nothing_changes_when_the_idp_or_ldap_cannot_answer(self):
         for target in ("idp_access_group", "ldap_group_members"):
@@ -714,7 +859,7 @@ class RevokeTests(unittest.TestCase):
         self.api_fails = {"bob"}
         with self.assertRaises(gitea_auth.ReconcileError):
             gitea_auth.revoke_sso_access()
-        self.assertEqual(gitea_auth.read_revoke_locks(), set())
+        self.assertEqual(gitea_auth.read_revoke_ledger().locks, set())
         self.api_fails = set()
         gitea_auth.revoke_sso_access()
         self.assertEqual(self.calls, [("bob", True, "b-sub", 1)])
@@ -746,6 +891,100 @@ class RevokeTests(unittest.TestCase):
         ):
             self.assertEqual(gitea_auth.revoke_main(), 1)
         self.assertEqual(json.load(open(gitea_auth.REVOKE_STATUS_FILE))["error"], "no group")
+
+
+class RestartSequenceTests(unittest.TestCase):
+    """The restart that loads a changed source can end the process that asks for it."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        cwd = os.getcwd()
+        os.chdir(tmp.name)
+        self.addCleanup(os.chdir, cwd)
+        self.events = []
+
+    def reconcile(self, applied, restart_effect=None, started=None):
+        config = gitea_auth.SsoConfig(domain="ad.example.test", applied=applied)
+        source = {"id": "3", "name": "ns8-sso", "type": "OAuth2", "enabled": "true"}
+
+        def write(c, fingerprint):
+            self.events.append(("applied", fingerprint, os.path.exists(gitea_auth.RESTART_PENDING_FILE)))
+
+        def restart():
+            self.events.append(("restart",))
+            if restart_effect:
+                raise restart_effect
+
+        with mock.patch.multiple(
+            gitea_auth,
+            discover_idp=mock.Mock(return_value="idp"),
+            adopt_access_group=mock.Mock(side_effect=lambda c, m: c),
+            read_sso_config=mock.Mock(return_value=config),
+            list_auth_sources=mock.Mock(return_value=[source]),
+            application_host=mock.Mock(return_value="git.example.test"),
+            register_sso_client=mock.Mock(return_value=dict(REGISTRATION)),
+            run_gitea=mock.Mock(),
+            restart_gitea=restart,
+            write_sso_applied=write,
+            gitea_started_at=mock.Mock(return_value=started),
+        ):
+            gitea_auth.reconcile_sso()
+
+    def test_applied_state_and_pending_marker_are_stored_before_the_restart(self):
+        self.reconcile("old")
+        self.assertEqual([e[0] for e in self.events], ["applied", "restart"])
+        self.assertTrue(self.events[0][2], "pending marker must exist before the applied fingerprint")
+        self.assertFalse(os.path.exists(gitea_auth.RESTART_PENDING_FILE))
+
+    def fingerprint(self):
+        self.reconcile("old")
+        return self.events[0][1]
+
+    def test_process_ended_by_its_own_restart_converges_on_the_next_start(self):
+        fingerprint = self.fingerprint()
+        self.events.clear()
+        # the hook was killed inside restart_gitea(): marker + applied state remain
+        Path(gitea_auth.RESTART_PENDING_FILE).write_text("1000.0\n")
+        # next hook run: Gitea started after the marker -> no further restart, marker removed
+        self.reconcile(fingerprint, started=2000.0)
+        self.assertEqual(self.events, [])
+        self.assertFalse(os.path.exists(gitea_auth.RESTART_PENDING_FILE))
+
+    def test_missing_restart_is_made_up_once(self):
+        fingerprint = self.fingerprint()
+        self.events.clear()
+        Path(gitea_auth.RESTART_PENDING_FILE).write_text("5000.0\n")
+        self.reconcile(fingerprint, started=1000.0)  # Gitea older than the marker
+        self.assertEqual(self.events, [("restart",)])
+        self.assertFalse(os.path.exists(gitea_auth.RESTART_PENDING_FILE))
+
+    def test_failed_restart_keeps_the_marker_for_retry(self):
+        with self.assertRaises(gitea_auth.ReconcileError):
+            self.reconcile("old", restart_effect=gitea_auth.ReconcileError("x"))
+        self.assertTrue(os.path.exists(gitea_auth.RESTART_PENDING_FILE))
+
+    def test_parse_container_start_time(self):
+        run = mock.Mock(return_value=types.SimpleNamespace(returncode=0, stdout="2026-12-27 15:04:05.123456789 +0000 UTC\n"))
+        with mock.patch.object(gitea_auth.subprocess, "run", run):
+            self.assertEqual(gitea_auth.gitea_started_at(), 1798383845.123456)
+
+
+class IdentityParsingTests(unittest.TestCase):
+    def test_primary_and_external_links_are_deduplicated_per_account(self):
+        rows = "\n".join([
+            json.dumps({"id": 1, "name": "a", "primary_subject": "s1", "links": [{"external_id": "s1", "raw_data": json.dumps({"ldap_uuid": "G1"})}]}),
+            json.dumps({"id": 2, "name": "b", "primary_subject": "s2", "links": []}),
+            json.dumps({"id": 3, "name": "c", "primary_subject": None, "links": [{"external_id": "x", "raw_data": None}, {"external_id": "y", "raw_data": "{}"}]}),
+        ])
+        accounts = gitea_auth.parse_linked_accounts(rows)
+        self.assertEqual([len(a.identities) for a in accounts], [1, 1, 2])
+        self.assertTrue(accounts[0].identities[0].primary and accounts[0].identities[0].linked)
+        self.assertEqual(accounts[0].identities[0].claims["ldap_uuid"], "G1")
+        self.assertFalse(accounts[1].identities[0].linked)
+
+    def test_guid_forms_compare_equal(self):
+        self.assertEqual(gitea_auth.normalize_guid("{ABCD-EF}"), gitea_auth.normalize_guid("abcd-ef"))
 
 
 if __name__ == "__main__":

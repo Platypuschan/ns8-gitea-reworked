@@ -232,7 +232,7 @@ class RestoreCloneTests(unittest.TestCase):
             {
                 "state/database.env", "state/gitea-db.env", "state/gitea-mode.env",
                 "state/gitea-auth.env", "state/gitea-sso.env", "state/gitea-recovery.env",
-                "state/gitea.pg_dump", "volumes/gitea-app",
+                "state/gitea.pg_dump", "state/gitea-sso-locks.json", "volumes/gitea-app",
             },
         )
 
@@ -276,6 +276,23 @@ class NetworkContractTests(unittest.TestCase):
     def test_timer_runs_every_minute(self):
         timer = (UNITS / "gitea-sso-revoke.timer").read_text()
         self.assertIn("OnUnitActiveSec=1min", timer)
+
+
+class DomainFixationTests(unittest.TestCase):
+    def test_backend_refuses_another_account_domain_after_the_first_configuration(self):
+        agent = ModeAgent()
+        configure(agent, {"mode": "sso", "domain": "original.test"})
+        with self.assertRaisesRegex(AssertionError, "account domain is fixed"):
+            configure(agent, {"domain": "replacement.test"})
+        self.assertEqual(agent.files["gitea-sso.env"]["GITEA_SSO_DOMAIN"], "original.test")
+        configure(agent, {"domain": "ORIGINAL.test"})  # same domain, other case: accepted
+        configure(agent, {})  # restore/clone requests carry no domain
+
+    def test_the_ad_domain_is_fixed_as_well(self):
+        agent = ModeAgent()
+        configure(agent, {"mode": "ad", "domain": "ad.test"})
+        with self.assertRaisesRegex(AssertionError, "account domain is fixed"):
+            configure(agent, {"domain": "other.test"})
 
 
 if __name__ == "__main__":
