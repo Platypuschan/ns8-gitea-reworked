@@ -80,6 +80,31 @@ class MigrateModeTests(unittest.TestCase):
                        env={"PATH": os.environ["PATH"], "PYTHONPATH": str(base / "pypkg")})
         self.assertEqual(json.loads((state / "gitea-mode.env").read_text())["GITEA_MODE"], "manual")
 
+    def test_direct_jump_from_a_central_mfa_state_is_refused_before_any_change(self):
+        for files in (
+            {"gitea-setup.env": {"GITEA_SETUP_MODE": "managed", "GITEA_CENTRAL_AUTH": "idp_mfa"}},
+            {"gitea-setup.env": {"GITEA_SETUP_MODE": "managed"}, "gitea-central-state.json": {}},
+            {"gitea-setup.env": {"GITEA_SETUP_MODE": "managed"}, "gitea-automation.json": {"name": "x"}},
+            {"gitea-setup.env": {"GITEA_SETUP_MODE": "managed"},
+             "gitea.env": {"GITEA__service__ENABLE_BASIC_AUTHENTICATION": "false"}},
+        ):
+            with self.subTest(files=list(files)):
+                with tempfile.TemporaryDirectory() as tmp:
+                    base = Path(tmp)
+                    (base / "pypkg").mkdir()
+                    (base / "pypkg/agent.py").write_text(ADAPTER)
+                    state = base / "state"
+                    state.mkdir()
+                    for name, values in files.items():
+                        (state / name).write_text(json.dumps(values))
+                    result = subprocess.run(
+                        [sys.executable, "-s", str(SCRIPT)], cwd=state, text=True, capture_output=True,
+                        env={"PATH": os.environ["PATH"], "PYTHONPATH": str(base / "pypkg")},
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Update to release 0.5.2 first", result.stderr)
+                    self.assertFalse((state / "gitea-mode.env").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

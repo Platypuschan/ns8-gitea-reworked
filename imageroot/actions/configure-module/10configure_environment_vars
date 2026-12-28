@@ -128,8 +128,23 @@ sso = read_envfile_or_empty("gitea-sso.env")
 sso_auto_registration = parse_bool(stored.get("GITEA_SSO_AUTO_REGISTRATION", "false"))
 domain = ""
 
+
+def assert_domain_fixed(stored_domain, requested):
+    """The account domain is the identity realm of all linked accounts and of the
+    revocation decisions. Like the mode, it is fixed with the first configuration
+    (the settings page already locks it): a different domain would silently
+    re-point existing accounts to another directory."""
+
+    agent.assert_exp(
+        current_mode == "pending" or not stored_domain or str(requested).strip().casefold() == stored_domain.casefold(),
+        "The account domain is fixed after the first configuration. Another domain "
+        "needs a new module instance and an explicit account migration.",
+    )
+
+
 if mode == "ad":
     ad |= read_envfile_or_empty("gitea-auth.env")
+    assert_domain_fixed(ad["GITEA_AUTH_DOMAIN"], data.get("domain", ad["GITEA_AUTH_DOMAIN"]))
     for key, field in (
         ("GITEA_AUTH_DOMAIN", "domain"),
         ("GITEA_AUTH_USER_GROUP", "ad_user_group"),
@@ -159,6 +174,7 @@ if mode == "ad":
     )
 
 if mode == "sso":
+    assert_domain_fixed(sso.get("GITEA_SSO_DOMAIN", ""), data.get("domain", sso.get("GITEA_SSO_DOMAIN", "")))
     domain = str(data.get("domain", sso.get("GITEA_SSO_DOMAIN", ""))).strip()
     admin_group = str(data.get("sso_admin_group", sso.get("GITEA_SSO_ADMIN_GROUP", ""))).strip()
     access_group = str(

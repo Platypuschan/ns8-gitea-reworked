@@ -1,0 +1,6 @@
+{
+  "image": "ghcr.io/platypuschan/gitea-reworked-runtime/gitea@sha256:cf83604d0ee2ff8c77b6778297fa467b15b0b99c672a8b1258b571332b7453d7",
+  "source_commit": "bf4d8a339b6d1582a8861f3d938ada9e372b7929",
+  "workflow_run": 52324666719,
+  "recipe_sha256": "63ea3e84c67d5bfb0591d968d38b370517e938f629ae5c99ee44ef785b51bb5b"
+}

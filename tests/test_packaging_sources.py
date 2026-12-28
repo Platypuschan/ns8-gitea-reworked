@@ -47,3 +47,20 @@ elif args[0] == 'add' and args[-1] == '/imageroot':
                                     capture_output=True, timeout=30)
             self.assertEqual(result.returncode, 0, 'packaging harness failed')
             self.assertEqual(json.loads(report.read_text()), ['source.py'])
+
+
+class RuntimeHarnessPins(unittest.TestCase):
+    """The opt-in runtime acceptance must run the images the module ships, not whatever a tag points to."""
+
+    def test_the_harness_images_are_digest_pinned_and_match_the_build(self):
+        import re
+        stack = (ROOT / "tests/runtime/stack.py").read_text()
+        build = (ROOT / "build-images.sh").read_text()
+        gitea = re.search(r'GITEA_IMAGE = os\.environ\.get\(.GITEA_TEST_IMAGE., .([^\']+)\'', stack).group(1)
+        self.assertRegex(gitea, r"@sha256:[0-9a-f]{64}$")
+        self.assertIn(gitea, build, "harness Gitea image equals the one build-images.sh ships")
+        pg = re.search(r"GITEA_TEST_PG_IMAGE', '([^']+)'", stack).group(1)
+        self.assertRegex(pg, r"@sha256:[0-9a-f]{64}$")
+        self.assertIn(pg, build, "harness PostgreSQL image equals the one build-images.sh ships")
+        kc = re.search(r"GITEA_TEST_KC_IMAGE', '([^']+)'", stack).group(1)
+        self.assertRegex(kc, r"@sha256:[0-9a-f]{64}$")

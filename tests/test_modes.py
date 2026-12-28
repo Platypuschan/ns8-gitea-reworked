@@ -1,4 +1,5 @@
 """Mode selection, state files and the network/unit contract of the module."""
+import hashlib
 import json
 import re
 import runpy
@@ -232,7 +233,8 @@ class RestoreCloneTests(unittest.TestCase):
             {
                 "state/database.env", "state/gitea-db.env", "state/gitea-mode.env",
                 "state/gitea-auth.env", "state/gitea-sso.env", "state/gitea-recovery.env",
-                "state/gitea.pg_dump", "volumes/gitea-app",
+                "state/gitea.pg_dump", "state/gitea-sso-locks.json", "state/gitea-sso-identities.json",
+                "volumes/gitea-app",
             },
         )
 
@@ -271,11 +273,48 @@ class NetworkContractTests(unittest.TestCase):
         self.assertRegex(recipe, r'(?m)^FROM docker.io/library/postgres:\d+\.\d+-alpine\d')
         self.assertIn("apk upgrade --no-cache", recipe)
         self.assertIn("RUN rm /usr/local/bin/gosu", recipe)
-        self.assertRegex(build, r'gitea_image="docker.gitea.com/gitea:\d+\.\d+\.\d+"')
+        self.assertRegex(build, r'gitea_image="docker.gitea.com/gitea:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}"')
+        self.assertRegex(build, r'node_image="docker.io/library/node:\d+\.\d+\.\d+-slim@sha256:[0-9a-f]{64}"')
+
+    def test_rebuilt_gitea_runtime_matches_the_pinned_release(self):
+        build = (ROOT / "build-images.sh").read_text()
+        recipe = (ROOT / "runtime/gitea/Containerfile").read_text()
+        # A Renovate bump of Gitea must also update (or drop) the rebuild: same tag and digest
+        pinned = re.search(r'(?m)^gitea_image="([^"]+)"$', build).group(1)
+        self.assertIn(f"FROM {pinned} AS upstream\n", recipe)
+        self.assertIn(f"GITEA_VERSION={pinned.split(':')[1].split('@')[0]} ", recipe)
+        # The default ships the published rebuild of exactly this recipe, by digest. NS8 derives
+        # GITEA_IMAGE from the last path segment.
+        published = json.loads((ROOT / "runtime/gitea/published.json").read_text())
+        self.assertRegex(published["image"],
+                         r"^ghcr\.io/platypuschan/gitea-reworked-runtime/gitea@sha256:[0-9a-f]{64}$")
+        self.assertIn('gitea_runtime_image="${GITEA_RUNTIME_IMAGE:-%s}"' % published["image"], build)
+        recipe_bytes = b"".join((ROOT / "runtime/gitea" / name).read_bytes()
+                                for name in ("Containerfile", "security-deps.patch"))
+        self.assertEqual(published["recipe_sha256"], hashlib.sha256(recipe_bytes).hexdigest(),
+                         "runtime/gitea changed: publish it and record the new digest")
+        self.assertIn('org.nethserver.images=${postgres_image} ${gitea_runtime_image}', build)
 
     def test_timer_runs_every_minute(self):
         timer = (UNITS / "gitea-sso-revoke.timer").read_text()
         self.assertIn("OnUnitActiveSec=1min", timer)
+
+
+class DomainFixationTests(unittest.TestCase):
+    def test_backend_refuses_another_account_domain_after_the_first_configuration(self):
+        agent = ModeAgent()
+        configure(agent, {"mode": "sso", "domain": "original.test"})
+        with self.assertRaisesRegex(AssertionError, "account domain is fixed"):
+            configure(agent, {"domain": "replacement.test"})
+        self.assertEqual(agent.files["gitea-sso.env"]["GITEA_SSO_DOMAIN"], "original.test")
+        configure(agent, {"domain": "ORIGINAL.test"})  # same domain, other case: accepted
+        configure(agent, {})  # restore/clone requests carry no domain
+
+    def test_the_ad_domain_is_fixed_as_well(self):
+        agent = ModeAgent()
+        configure(agent, {"mode": "ad", "domain": "ad.test"})
+        with self.assertRaisesRegex(AssertionError, "account domain is fixed"):
+            configure(agent, {"domain": "other.test"})
 
 
 if __name__ == "__main__":

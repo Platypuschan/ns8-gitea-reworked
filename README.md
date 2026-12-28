@@ -15,6 +15,13 @@ Node.js for the UI build. PostgreSQL stays on major version 15 so that an
 ordinary module update never needs a database migration. The module requires
 NS8 core 3.26.2 or newer.
 
+`runtime/gitea/` rebuilds the same Gitea release with fixed Go dependencies and
+replaces only the binary in the upstream image. The `gitea-runtime` workflow
+publishes it; the module uses it once its digest is the default of
+`gitea_runtime_image` in `build-images.sh`. A Gitea update changes base image,
+source commit, checksum and patch together (a test checks tag and digest), or
+removes the directory when the upstream image passes the scan itself.
+
 ## Install
 
 ```bash
@@ -76,6 +83,49 @@ Instances of earlier versions keep the group the IdP already enforces.
 The timer that locks accounts refuses to act if the IdP group is not the
 expected one.
 
+### Which account is judged (identity, not the local name)
+
+The timer decides per *sign-in identity*, never by the local Gitea account name.
+Each account is looked up through the `ns8-sso` source as primary source and by
+every external link (counted once). The stable key is the IdP `ldap_uuid` claim
+of the very subject, which Gitea keeps in the link record at every sign-in; it
+is compared with the object GUID of the current directory members. Consequences:
+
+- Renamed accounts, aliases and a reused local name follow their directory user.
+- A subject without a stored `ldap_uuid` first falls back to the GUID the timer
+  recorded for that subject earlier (`state/gitea-sso-identities.json`, part of the
+  backup): this resolves primary-only accounts whose link record is gone.
+- Only if no GUID was ever seen, the last `preferred_username` claim is used, and
+  only AGAINST membership: a name that left the group locks (weak, listed as
+  `weak_identity`); a name that is still in the group proves nothing, because
+  directory names can be reused. Such a subject is `unresolved`: nothing is
+  locked or released.
+- A subject with neither (a primary-only account that was never observed) is
+  listed as `unresolved` and left unchanged until the user signs in once. This
+  is a limit, not a guarantee: the timer cannot revoke what it cannot identify.
+- An account that more than one subject can sign in to is `multiple_identities`;
+  if one of them is outside the group, or one of them cannot be resolved while
+  another is a member, or **none of them** can be resolved (cold state: no claim
+  on record, no recorded subject-to-GUID), the account is locked (fail-closed)
+  with a diagnosis in the revoke status, and released only when all identities
+  are provable members. A single never-observed identity stays `unresolved`
+  (not locked), see above.
+- A lock placed by an administrator is never released by the module. The ledger
+  `state/gitea-sso-locks.json` (Gitea user ids) is part of the backup, so locks
+  placed by the module can be released after a restore.
+- Administrator group: Gitea applies it at sign-in. The timer additionally removes
+  `is_admin` from accounts it has seen as administrator **while in the group**, or
+  whose last sign-in carried the administrator group claim (so a removal before the
+  timer's first observation, or right after an upgrade, is covered)
+  once their identity has left that group (existing sessions and tokens lose the
+  rights immediately). Administrators made by hand (never seen in the group, no group claim at their last sign-in) are never demoted; an empty
+  administrator group disables this.
+- Account linking stays `auto`: a second subject with the same e-mail address or
+  name as an existing account is linked to it by Gitea itself. Verified on a real
+  Gitea: that links both subjects to one account. The timer then reports it and
+  judges fail-closed, it does not prevent it. Choosing `ACCOUNT_LINKING=login`
+  (password prompt before linking) instead is an owner decision.
+
 ## Git over SSH
 
 The pod uses Podman's default rootless network (pasta), which keeps the client
@@ -89,6 +139,11 @@ versions up to 0.5.2 (`update-module.d/05migrate_mode`): manual and pending
 stay, a managed instance becomes `sso` if single sign-on was on, else `ad` if
 the directory login was on, else `local`. Files of the removed SSH wrapper and
 central MFA removal are deleted. Do not mix state of the removed modes by hand.
+
+A direct jump from a release that still had the central IdP MFA mode (before
+0.5.0) is refused by the update with a clear message: update to 0.5.2 first,
+which removes that state, then to this release. The account domain and the mode
+are fixed after the first configuration; the backend refuses another domain.
 
 ## Backup consistency
 
