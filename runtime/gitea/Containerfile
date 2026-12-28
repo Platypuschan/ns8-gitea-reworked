@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Upstream Gitea image with the same Gitea release rebuilt from its source with
+# fixed dependency floors (security-deps.patch). The build stages follow
+# upstream's Dockerfile; only /app/gitea/gitea is replaced. A Gitea update must
+# change the base image, commit, checksum and patch together; drop this
+# directory once the upstream image passes the vulnerability scan itself.
+FROM docker.gitea.com/gitea:28.5.0@sha256:619803f3608fee9d3689e7747343f09ca341230a0c32122740802609b097fa3d AS upstream
+
+FROM docker.io/library/golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS source
+ENV GITEA_COMMIT=e8593fc0200c32cf9a6511de73fe87d93f8fceb2 \
+    GITEA_SHA256=54a47eb9740c6692915ac3948f87072af49e90eeb1497de8e4d1c2e8f6992d74
+RUN apk --no-cache add build-base git nodejs pnpm
+WORKDIR /src
+COPY security-deps.patch /tmp/security-deps.patch
+RUN wget -q -O /tmp/src.tar.gz "https://github.com/go-gitea/gitea/archive/${GITEA_COMMIT}.tar.gz" && \
+    echo "${GITEA_SHA256}  /tmp/src.tar.gz" | sha256sum -c - && \
+    tar -xzf /tmp/src.tar.gz --strip-components=1 && \
+    git apply /tmp/security-deps.patch
+
+FROM source AS build
+RUN pnpm install --frozen-lockfile && make frontend
+RUN go mod download && \
+    TAGS="bindata timetzdata" GITEA_VERSION=28.5.0 make backend
+
+FROM upstream
+COPY --from=build --chmod=0755 /src/gitea /app/gitea/gitea

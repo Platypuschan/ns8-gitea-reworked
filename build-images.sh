@@ -18,6 +18,10 @@ postgres_image="ghcr.io/platypuschan/gitea-reworked-runtime/postgres@sha256:0432
 # Tag and digest are kept in sync by Renovate; the module label references the digest only
 # (a later re-publication of the tag cannot change the runtime that was tested).
 gitea_image="docker.gitea.com/gitea:28.5.0@sha256:619803f3608fee9d3689e7747343f09ca341230a0c32122740802609b097fa3d"
+# The module runs the same release rebuilt with fixed dependencies (runtime/gitea/, published by the
+# gitea-runtime workflow). Until that image is published and pinned here, the default stays upstream,
+# whose binary still carries the findings. The last path segment must stay "gitea" (GITEA_IMAGE).
+gitea_runtime_image="${GITEA_RUNTIME_IMAGE:-${gitea_image%%:*}@${gitea_image##*@}}"
 node_image="docker.io/library/node:26.15.1-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e"
 
 container="$(buildah from scratch)"
@@ -56,7 +60,7 @@ buildah config --entrypoint=/ \
     --label="org.nethserver.tcp-ports-demand=2" \
     --label="org.nethserver.rootfull=0" \
     --label="org.nethserver.min-core=3.26.2" \
-    --label="org.nethserver.images=${postgres_image} ${gitea_image%%:*}@${gitea_image##*@}" \
+    --label="org.nethserver.images=${postgres_image} ${gitea_runtime_image}" \
     "${container}"
 
 buildah commit "${container}" "${repobase}/${reponame}"

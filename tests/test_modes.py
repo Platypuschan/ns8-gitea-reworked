@@ -276,6 +276,18 @@ class NetworkContractTests(unittest.TestCase):
         self.assertRegex(build, r'node_image="docker.io/library/node:\d+\.\d+\.\d+-slim@sha256:[0-9a-f]{64}"')
         self.assertIn('${gitea_image%%:*}@${gitea_image##*@}', build)
 
+    def test_rebuilt_gitea_runtime_matches_the_pinned_release(self):
+        build = (ROOT / "build-images.sh").read_text()
+        recipe = (ROOT / "runtime/gitea/Containerfile").read_text()
+        # A Renovate bump of Gitea must also update (or drop) the rebuild: same tag and digest
+        pinned = re.search(r'(?m)^gitea_image="([^"]+)"$', build).group(1)
+        self.assertIn(f"FROM {pinned} AS upstream\n", recipe)
+        self.assertIn(f"GITEA_VERSION={pinned.split(':')[1].split('@')[0]} ", recipe)
+        # Until the rebuilt image is published the label keeps upstream; NS8 derives GITEA_IMAGE from
+        # the last path segment, so an override must end in /gitea
+        self.assertIn('gitea_runtime_image="${GITEA_RUNTIME_IMAGE:-${gitea_image%%:*}@${gitea_image##*@}}"', build)
+        self.assertIn('org.nethserver.images=${postgres_image} ${gitea_runtime_image}', build)
+
     def test_timer_runs_every_minute(self):
         timer = (UNITS / "gitea-sso-revoke.timer").read_text()
         self.assertIn("OnUnitActiveSec=1min", timer)

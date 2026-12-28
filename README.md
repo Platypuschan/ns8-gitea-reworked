@@ -15,6 +15,13 @@ Node.js for the UI build. PostgreSQL stays on major version 15 so that an
 ordinary module update never needs a database migration. The module requires
 NS8 core 3.26.2 or newer.
 
+`runtime/gitea/` rebuilds the same Gitea release with fixed Go dependencies and
+replaces only the binary in the upstream image. The `gitea-runtime` workflow
+publishes it; the module uses it once its digest is the default of
+`gitea_runtime_image` in `build-images.sh`. A Gitea update changes base image,
+source commit, checksum and patch together (a test checks tag and digest), or
+removes the directory when the upstream image passes the scan itself.
+
 ## Install
 
 ```bash
