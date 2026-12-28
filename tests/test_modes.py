@@ -1,4 +1,5 @@
 """Mode selection, state files and the network/unit contract of the module."""
+import hashlib
 import json
 import re
 import runpy
@@ -274,7 +275,6 @@ class NetworkContractTests(unittest.TestCase):
         self.assertIn("RUN rm /usr/local/bin/gosu", recipe)
         self.assertRegex(build, r'gitea_image="docker.gitea.com/gitea:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}"')
         self.assertRegex(build, r'node_image="docker.io/library/node:\d+\.\d+\.\d+-slim@sha256:[0-9a-f]{64}"')
-        self.assertIn('${gitea_image%%:*}@${gitea_image##*@}', build)
 
     def test_rebuilt_gitea_runtime_matches_the_pinned_release(self):
         build = (ROOT / "build-images.sh").read_text()
@@ -283,9 +283,16 @@ class NetworkContractTests(unittest.TestCase):
         pinned = re.search(r'(?m)^gitea_image="([^"]+)"$', build).group(1)
         self.assertIn(f"FROM {pinned} AS upstream\n", recipe)
         self.assertIn(f"GITEA_VERSION={pinned.split(':')[1].split('@')[0]} ", recipe)
-        # Until the rebuilt image is published the label keeps upstream; NS8 derives GITEA_IMAGE from
-        # the last path segment, so an override must end in /gitea
-        self.assertIn('gitea_runtime_image="${GITEA_RUNTIME_IMAGE:-${gitea_image%%:*}@${gitea_image##*@}}"', build)
+        # The default ships the published rebuild of exactly this recipe, by digest. NS8 derives
+        # GITEA_IMAGE from the last path segment.
+        published = json.loads((ROOT / "runtime/gitea/published.json").read_text())
+        self.assertRegex(published["image"],
+                         r"^ghcr\.io/platypuschan/gitea-reworked-runtime/gitea@sha256:[0-9a-f]{64}$")
+        self.assertIn('gitea_runtime_image="${GITEA_RUNTIME_IMAGE:-%s}"' % published["image"], build)
+        recipe_bytes = b"".join((ROOT / "runtime/gitea" / name).read_bytes()
+                                for name in ("Containerfile", "security-deps.patch"))
+        self.assertEqual(published["recipe_sha256"], hashlib.sha256(recipe_bytes).hexdigest(),
+                         "runtime/gitea changed: publish it and record the new digest")
         self.assertIn('org.nethserver.images=${postgres_image} ${gitea_runtime_image}', build)
 
     def test_timer_runs_every_minute(self):
